@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#30241d">
+  <title>대학교 키우기</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./src/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">▥</span><strong>대학교 키우기</strong></div>
+    <div class="time">
+      <span class="game-date"><span id="year">개교 준비</span><span id="date">3월 1일</span></span>
+      <div class="speeds" aria-label="진행 속도">
+        <button data-speed="0" aria-label="일시정지" title="일시정지">Ⅱ</button>
+        <button data-speed="0.5">0.5×</button><button data-speed="1">1×</button><button data-speed="5">5×</button>
+        <button data-speed="60">60×</button>
+      </div>
+    </div>
+    <div class="top-metrics">
+      <div><span>보유 현금</span><strong id="cash">—</strong></div>
+      <div><span>종합 순위</span><strong id="rank">—</strong></div>
+      <button id="preference-stat" class="top-metric-button" type="button" data-action="go-admissions" data-id="">
+        <span>학생 선호도</span><strong id="preference-score">—</strong>
+      </button>
+    </div>
+  </header>
+  <nav class="navigation" aria-label="대학 운영">
+    <div class="tabs">
+      <button data-tab="campus">캠퍼스</button>
+      <button data-tab="colleges">단과대</button>
+      <button data-tab="finance">재정</button>
+      <button data-tab="admissions">입시</button>
+      <button data-tab="performance">성과</button>
+      <button data-tab="rankings">대학평가</button>
+    </div>
+    <div class="session-actions">
+      <button type="button" data-action="new-game" data-id="" class="text-button" id="new-game">새 게임 시작</button>
+    </div>
+  </nav>
+  <main>
+    <section id="campus" aria-label="캠퍼스" class="campus-layout">
+      <div class="map-frame">
+        <canvas id="campus-map" tabindex="0" aria-label="12×8 캠퍼스 지도. 방향키로 이동하고 Enter로 선택합니다."></canvas>
+        <div class="map-heading">
+          <div class="map-heading-title"><span class="map-mark" aria-hidden="true"><i></i><i></i><i></i></span><h1>캠퍼스</h1></div>
+          <span id="map-context">개교 준비 · 12×8 격자</span>
+          <div id="campus-switch" class="campus-switch" role="group" aria-label="지도 선택" hidden>
+            <button type="button" class="secondary" data-action="switch-campus" data-id="1" aria-pressed="true">제1캠퍼스</button>
+            <button id="second-campus" type="button" class="secondary" data-action="switch-campus" data-id="2" aria-pressed="false" disabled>제2캠퍼스</button>
+          </div>
+        </div>
+        <div id="markers" class="map-markers"></div>
+        <div id="parcel-markers" class="map-markers" hidden aria-label="매입할 수 있는 부지"></div>
+        <div id="map-footnote" class="map-footnote">단과대를 선택하면 건설을 시작할 수 있어요.</div>
+        <div class="map-actions">
+          <button id="build-button" type="button" class="primary"><span aria-hidden="true">＋</span> 건설</button>
+          <button id="pave-button" type="button" class="secondary" data-action="paving" data-id="">길·도로</button>
+          <button id="expand-button" type="button" class="secondary" data-action="expand" data-id="">캠퍼스 확장</button>
+          <div id="map-stat" class="map-stat">강의 수용 인원 <strong>0명</strong></div>
+        </div>
+        <div class="map-tools">
+          <button id="day-night" type="button" aria-label="낮·밤 전환" aria-pressed="true">낮·밤</button>
+          <button id="zoom-out" aria-label="지도 축소" title="지도 축소">−</button>
+          <button id="zoom-reset" aria-label="지도 위치와 배율 초기화" title="지도 위치와 배율 초기화">1×</button>
+          <button id="zoom-in" aria-label="지도 확대" title="지도 확대">＋</button>
+        </div>
+      </div>
+      <aside id="inspector" class="inspector" aria-label="캠퍼스 관리"></aside>
+    </section>
+    <section id="management" class="management" hidden aria-label="대학 관리"></section>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
