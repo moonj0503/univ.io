@@ -823,12 +823,12 @@ test('student satisfaction is unavailable without students and responds to capac
   assert.equal(before.score, 75);
   assert.equal(game.editCollege(state, college.id, { support: 12 }).ok, true);
   const supported = game.studentSatisfaction(state, college);
-  assert.equal(supported.support, 5);
-  assert.equal(supported.score, 80);
+  assert.equal(supported.support, 10.59);
+  assert.equal(supported.score, 85.59);
   assert.equal(game.studentSatisfaction(state, state.colleges[1]).score, 75);
   const dorm = build(state, 'dorm', 7, 0);
   game.advanceDays(state, dorm.completeDay - state.day);
-  assert.equal(game.studentSatisfaction(state, college).score, 90);
+  assert.equal(game.studentSatisfaction(state, college).score, 95.59);
 });
 
 test('year-end withdrawals use the stored average, exclude graduates, and survive a save without repetition', () => {
@@ -913,9 +913,12 @@ test('college and business budgets above 100 survive reload and charge the full 
   do {
     game.advanceDays(restored, 1);
   } while (game.gameDate(restored.day).day !== 1);
-  assert.equal(restored.current.programs, 480);
+  assert.equal(restored.current.programs, 0);
   assert.equal(restored.current.ventureCosts, 250);
 
+  while (!restored.campaignYear) game.advanceDays(restored, 1);
+  assert.ok(game.enrollment(restored, college) > 0);
+  assert.equal(restored.current.programs, game.enrollment(restored, college) * 480 / 100);
   restored.cash = 0;
   assert.equal(game.editCollege(restored, 'science', { research: 131 }).ok, false);
   assert.equal(game.editVenture(restored, 'extension', 251).ok, false);
@@ -933,7 +936,9 @@ test('very large student support can run through admissions', () => {
   assert.equal(game.editCollege(state, 'science', { support: 10 ** 10 }).ok, true);
   toOpening(state);
   const science = state.admissions[0].rows.find(({ id }) => id === 'science');
-  assert.ok(science.applicants > 100);
+  const baseline = toOpening(newGame()).admissions[0].rows.find(row => row.id === 'science');
+  assert.ok(science.applicants > baseline.applicants);
+  assert.ok(science.applicants <= Math.ceil(baseline.applicants * 1.3) + 1);
   assert.ok(science.enrolled <= science.quota);
 });
 

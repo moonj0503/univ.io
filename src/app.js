@@ -1,4 +1,4 @@
-import { CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_GROUPS, LIBRARY_EFFECT, PAVING, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, UNIVERSITY_COUNT, VENTURES } from './catalog.js';
+import { DIFFICULTIES, TRACKS, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_GROUPS, LIBRARY_EFFECT, PAVING, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, UNIVERSITY_COUNT, VENTURES } from './catalog.js';
 import * as game from './game.js';
 import { campusNightLevel, campusSunsetLevel, campusWalks, intercampusShuttlePosition, makeCampus, shuttleLeg, studentDistribution, studentPositions, vehiclePositions, vehicleRoutes, zoomPan } from './campus.js';
 
@@ -33,6 +33,9 @@ const html = (value) => String(value).replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
 let state = load();
+let difficulty = 'hard';
+const perStudent = value => decimal.format(value) + '만 원';
+const trackOf = spec => TRACKS[spec.track];
 let previousGame = null;
 let currentTab = 'campus';
 let activeCampus = 1;
@@ -102,9 +105,9 @@ function setSpeed(value) {
 }
 
 function renderHeader() {
-  $('#year').textContent = state?.campaignYear ? '운영 ' + state.campaignYear + '년차' : '개교 준비';
+  $('#year').textContent = DIFFICULTIES[state?.difficulty ?? difficulty].name + ' · ' + (state?.campaignYear ? '운영 ' + state.campaignYear + '년차' : '개교 준비');
   $('#date').textContent = calendar(state?.day ?? 0);
-  $('#cash').textContent = money(state?.cash ?? SETTINGS.cash);
+  $('#cash').textContent = money(state?.cash ?? DIFFICULTIES[difficulty].cash);
   $('#cash').classList.toggle('cash-warning', (state?.cash ?? 0) < 0);
   $('#rank').textContent = state ? game.currentRank(state) + '위' : '—';
   $('#preference-stat').disabled = !state;
@@ -153,19 +156,36 @@ function facilityEffect(building, day) {
   return '정원 상한 +' + people(effects.capacity) + ' · 전공 성과 ' + decimal.format(effects.strength) + '배';
 }
 
+function difficultyPicker(migration = false) {
+  return '<div class="difficulty">' + Object.entries(DIFFICULTIES).map(([id, spec]) =>
+    '<button type="button" data-action="difficulty" data-id="' + id + '" aria-pressed="' +
+    (difficulty === id) + '">' + spec.name + '</button>').join('') + '</div>' +
+    '<p class="difficulty-note">' + (migration ? '기존 자금 유지' : '설립 자금 ' + money(DIFFICULTIES[difficulty].cash)) +
+    ' · 건설비 ' + rate(DIFFICULTIES[difficulty].build * 100) + ' · 금리 ' +
+    rate(DIFFICULTIES[difficulty].interest * 100) + '<br>선택 후에는 난이도를 바꿀 수 없습니다.</p>';
+}
+
+function migrationDialog() {
+  const { before, after } = state.migration;
+  showDialog('기존 대학 난이도 선택', difficultyPicker(true) +
+    '<p>학생 1인당 예산으로 변경합니다. 재학생이 없는 단과대는 모집 정원 기준으로 환산합니다. 진행 중인 학기의 연구비는 기존 예산으로 추정합니다.</p>' +
+    line('기존 월 예산', money(before)) + line('환산 월 예산', money(after)) +
+    line('예산 차이', money(after - before)), () => game.selectDifficulty(state, difficulty), '난이도 확정', '');
+}
+
 function kickoffPanel() {
   const choiceList = Object.entries(COLLEGES).map(([id, college]) => `
     <button class="choice" data-action="choose" data-id="${id}" aria-pressed="${choosing.has(id)}">
-      <strong>${college.name}</strong><small>${college.category}</small>
+      <strong>${college.name}</strong><small>${trackOf(college).name} · ${trackOf(college).focus}</small>
     </button>`).join('');
   return panelHead('개교할 단과대를 고르세요', '세 곳을 선택한 뒤 본관 위치를 정하세요.', '신설 대학') +
-    '<div class="college-picker">' + choiceList + '</div>' +
+    difficultyPicker() + '<div class="college-picker">' + choiceList + '</div>' +
     '<div class="selection-summary"><span>선택한 단과대</span><strong>' + choosing.size + ' / 3</strong></div>' +
     '<div class="panel-actions">' + btn('본관 위치 정하기', 'place-main', '', 'primary', choosing.size !== 3) +
     (previousGame ? btn('기존 대학으로 돌아가기', 'restore-game') : '') + '</div>' +
     '<hr class="panel-divider">' +
     '<ul class="panel-list"><li><span>준비 기간</span><strong>1년</strong></li><li><span>설립 자금</span><strong>' +
-    money(SETTINGS.cash) + '</strong></li></ul>';
+    money(DIFFICULTIES[difficulty].cash) + '</strong></li></ul>';
 }
 
 function overviewPanel() {
@@ -210,7 +230,7 @@ function facilityMenu() {
       const spec = FACILITIES[id];
       const restriction = game.constructionRestriction(state, id);
       return `<li><button type="button" class="choice" data-action="facility" data-id="${id}"${restriction ? ' disabled' : ''}>
-        <span class="facility-meta"><strong>${spec.name}</strong><span>${money(game.constructionCost(id))}</span></span>
+        <span class="facility-meta"><strong>${spec.name}</strong><span>${money(game.constructionCost(id, state))}</span></span>
         <small>${restriction || spec.duration + '일 · ' + facilityEffect({ type: id })}</small>
       </button></li>`;
     }).join('')}</ul></section>`).join('') + '<div class="panel-actions">' + btn('닫기', 'cancel-build') + '</div>';
@@ -247,9 +267,9 @@ function placementPanel() {
   }
   return panelHead(spec.name, '지도에서 위치를 고르고 착공을 확정하세요.', '건설 배치') +
     (placement.type === 'hospital' ? line('건설 부지', gridLabel(spec)) : '') +
-    line('공사비', money(game.constructionCost(placement.type))) + line('공사 기간', spec.duration + '일') +
+    line('공사비', money(game.constructionCost(placement.type, state))) + line('공사 기간', spec.duration + '일') +
     (placement.type === 'hospital' ? line('월 운영비 범위', operatingCostRange(game.hospitalFinances(state, 1))) :
-      line('월 유지비', money(spec.upkeep))) +
+      line('월 유지비', money(game.upkeep(state, spec.upkeep)))) +
     line('완공 후', facilityEffect({ type: placement.type })) +
     (!result && placement.type === 'hospital' && state.buildings.some(({ type }) => type === 'hospital') ?
       '<p class="notice">추가 병원은 기존 대학병원과 같은 캠퍼스에서 변을 맞대어 지어야 합니다.</p>' : '') +
@@ -331,10 +351,10 @@ function buildingPanel(building) {
       (game.shuttleStopStatus(state, building) === 'ready' && game.shuttleStopStatus(state, other) === 'ready'
         ? ' · 운행 가능' : ' · 운행 중지') : '미등록') : '') +
     (hospital ? line('월 예상 진료 수입', money(hospital.revenue)) + line('월 운영비 범위', operatingCostRange(hospital)) :
-      complete ? line('월 유지비', money(game.facilityBenefits(building, state.day).upkeep)) : '') +
+      complete ? line('월 유지비', money(game.upkeep(state, game.facilityBenefits(building, state.day).upkeep))) : '') +
     (upgrade ? line('업그레이드 후', facilityEffect({ ...building, level: upgrade.level }, upgrade.completeDay)) : '') +
     (college ? '<hr class="panel-divider">' + line('입학 정원', people(college.quota)) +
-      line('월 연구 예산', money(college.research) + ' ' + btn('편집', 'budget', college.id)) +
+      line('1인당 월 연구비', perStudent(college.research) + ' ' + btn('편집', 'budget', college.id)) +
       line('누적 연구 실적', integer.format(college.publications) + '건') : '') +
     '<div class="panel-actions building-actions">' + (next ? btn('업그레이드', 'upgrade', building.id, 'primary') : '') +
     (repair ? btn('시설 보수', 'maintain', building.id, 'primary') : '') +
@@ -557,7 +577,7 @@ function renderCampus() {
   second.disabled = !unlocked;
   second.textContent = '제2캠퍼스' + (unlocked ? '' : ' · 본관 Lv.' + SECOND_CAMPUS_LEVEL);
   const size = gridLabel(game.campusGrid(state, [], activeCampus));
-  $('#map-context').textContent = (state?.campaignYear ? '운영 ' + state.campaignYear + '년차' : '개교 준비') + ' · ' + size + ' 격자';
+  $('#map-context').textContent = (DIFFICULTIES[state?.difficulty ?? difficulty].name + ' · ' + (state?.campaignYear ? '운영 ' + state.campaignYear + '년차' : '개교 준비')) + ' · ' + size + ' 격자';
   canvas.setAttribute('aria-label', size + ' 캠퍼스 지도. 방향키로 이동하고 Enter로 선택합니다.');
   $('#map-stat').innerHTML = '전체 강의 수용 인원 <strong>' + people(state ? game.campusCapacity(state) : 0) + '</strong>';
   const hint = $('#map-footnote');
@@ -590,15 +610,15 @@ function collegesPage() {
       '% · ' + calendar(inProgress.completeDay) + ' 준공</small>' :
       facilities.length ? spec.facility + ' 운영 중' : '—';
     return row([
-      '<strong>' + spec.name + '</strong><small>' + spec.program + '</small>',
+      '<strong>' + spec.name + '</strong><small>' + trackOf(spec).name + ' · ' + spec.program + '</small>',
       number(people(college.quota) + '<small>상한 ' + people(game.quotaLimit(state, college.id)) + '</small>'),
-      number(money(college.research) + btn('편집', 'budget', college.id)),
+      number(perStudent(college.research) + btn('편집', 'budget', college.id)),
       facilityStatus,
     ], state.buildings.some((item) => item.id === selected && item.type === college.id));
   });
   return title('단과대 운영', '단과대별 모집 정원, 월 예산, 전용 시설을 관리합니다.',
     state.campaignYear ? btn('단과대 신설', 'launch') : '') +
-    table(['단과대', '#입학 정원', '#월 연구 예산', '시설 상태'], collegeRows) +
+    table(['단과대', '#입학 정원', '#1인당 월 연구비', '시설 상태'], collegeRows) +
     table(['단과대', '#재학생', '#논문·연구 실적', '#누적 외부 연구비', '#최근 취업률'], state.colleges.map((college) =>
       row([COLLEGES[college.id].name, number(people(game.enrollment(state, college))),
         number(integer.format(college.publications) + '건'), number(money(college.grants)), number(rate(college.employment))])));
@@ -618,11 +638,11 @@ function financePage() {
   return title('재정', '대학 금고의 운영수지와 대출을 관리합니다.',
     '<div>' + btn('대출', 'loan') + ' ' + btn('상환', 'repay', '', 'secondary', state.debt === 0) + '</div>') +
     cards([['보유 현금', money(state.cash)], ['현재 운영수지', money(balance)], ['대출 잔액', money(state.debt)]]) +
-    (state.cash < 0 ? '<p class="notice">운영 자금이 부족합니다. 단과대 운영 예산을 줄이거나 한도 내에서 대출을 신청하세요.</p>' : '') +
+    (state.cash < 0 ? '<p class="notice">부족액 ' + money(-state.cash) + ' · 단과대 운영 예산을 줄이거나 한도 내에서 대출을 신청하세요.</p>' : '') +
     '<div class="two-cards"><div>' + table(['현재 연도 항목', '#누적 금액'], values.map(([label, value]) => row([label, number(money(value))]))) +
     '</div><div class="card"><h2>등록금</h2>' +
     line('학생 1인당 월 등록금', integer.format(state.tuition) + '만 원 ' + btn('등록금 변경', 'tuition')) +
-    '<hr class="panel-divider"><h2>대출 조건</h2>' + line('연 이자율', rate(SETTINGS.annualInterest * 100)) +
+    '<hr class="panel-divider"><h2>대출 조건</h2>' + line('연 이자율', rate(DIFFICULTIES[state.difficulty].interest * 100)) +
     line('남은 대출 한도', money(SETTINGS.loanLimit - state.debt)) +
     (report ? '<hr class="panel-divider"><h2>' + report.year + '년차 결산</h2>' +
       line('운영수지', money(report.balance)) + line('시설 투자·부지 매입·신설 지출', money(report.accounts.capital)) +
@@ -651,7 +671,7 @@ function financePage() {
         return row(['<strong>' + venture.name + '</strong><small>' +
           facility + ' · ' + facilityStatus + '</small>' +
           (forecast.active ? '<small>운영 ' + forecast.months + '개월 · 준비 12개월</small>' : ''),
-          venture.driver, number(budget),
+          venture.driver + (id === 'partnership' ? partnershipDetails() : ''), number(budget),
           number(ready ? money(forecast.revenue) : '—'), number(forecast.active ? rate(forecast.lossChance * 100) : '—'), number(lastResult),
           number(money(actual?.revenue ?? 0)), number(money(actual?.cost ?? 0))]);
       })) + '<p class="notice">' + (alumni.graduates ?
@@ -666,7 +686,7 @@ function admissionsPage() {
   const outlook = game.admissionOutlook(state, true);
   const preferences = state.colleges.map((college) =>
     row([COLLEGES[college.id].name, number(points(game.studentPreference(state, college).score)),
-      number(money(college.support) + btn('편집', 'support-budget', college.id))]));
+      number(perStudent(college.support) + btn('편집', 'support-budget', college.id))]));
   const modifier = (value) => (value > 0 ? '+' : '') + points(value);
   return title('입시', '모집 정원은 단과대 탭에서 바꿀 수 있습니다.', btn('정원 편집', 'go-colleges')) +
     cards([['다음 모집 계획', people(outlook.planned)], ['다음 모집 수용 여력', people(outlook.available)],
@@ -683,7 +703,7 @@ function admissionsPage() {
       line(EXTERIORS[style].name + ' 콤보 · ' + count + '동', modifier(value))).join('') +
     (preference.difficulty < 0 ? line('상위 점수 보정', modifier(preference.difficulty)) : '') +
     '<div class="panel-actions">' + btn('편의시설 건설', 'build', '', 'primary') + '</div></div>' +
-    '<div>' + table(['단과대', '#현재 선호도 / 100', '#월 학생 지원비'], preferences) + '</div></div>' +
+    '<div>' + table(['단과대', '#현재 선호도 / 100', '#1인당 월 지원비'], preferences) + '</div></div>' +
     (!last ? empty('첫 모집을 준비하고 있어요', '개교하는 해 3월 1일에 첫 입시 결과를 확인할 수 있습니다.') :
       '<div class="panel-heading"><h2>' + last.year + '년차 입시 결과</h2></div>' +
       table(['단과대', '#모집 정원', '#지원자', '#등록 인원', '#충원율', '#등록 확률', '#합격 평균', '#합격 최저'], last.rows.map((entry) =>
@@ -697,14 +717,14 @@ function admissionsPage() {
 function satisfactionSection() {
   const factors = [
     ['base', '기본'], ['teaching', '강의'], ['administration', '행정'],
-    ['housing', '기숙사'], ['support', '지원비'], ['amenities', '편의시설'],
+    ['housing', '기숙사'], ['support', '지원비'], ['happiness', '프로그램'], ['amenities', '편의시설'],
   ];
   return '<section class="performance-section"><h2>재학생 만족도 ' +
     scoreLabel(game.studentSatisfaction(state).score) + '</h2><p class="notice">연평균이 ' +
     points(SATISFACTION.safeScore) + ' 미만이면 2월 말 진급 대상의 ' + rate(SATISFACTION.withdrawalRate * 100) +
     ', ' + points(SATISFACTION.highRiskScore) + ' 미만이면 ' + rate(SATISFACTION.highWithdrawalRate * 100) +
     '가 자퇴할 수 있습니다. 현재 점수는 시설이나 지원비 변경 즉시, 연평균은 월 정산 때 갱신됩니다.</p>' +
-    table(['단과대', '#현재 만족도', '현재 점수 구성', '#올해 월평균', '#예상 자퇴', '#월 학생 지원비'],
+    table(['단과대', '#현재 만족도', '현재 점수 구성', '#올해 월평균', '#예상 자퇴', '#1인당 월 지원비'],
       state.colleges.map((college) => {
         const current = game.studentSatisfaction(state, college);
         const retention = game.studentRetention(college);
@@ -712,7 +732,7 @@ function satisfactionSection() {
           factors.map(([key, label]) => label + ' ' + points(current[key])).join(' · ');
         return row([COLLEGES[college.id].name, number(scoreLabel(current.score)), '<small>' + breakdown + '</small>',
           number(scoreLabel(retention.average)), number(retention.average === null ? '—' : people(retention.expectedWithdrawals)),
-          number(money(college.support) + btn('편집', 'support-budget', college.id))]);
+          number(perStudent(college.support) + btn('편집', 'support-budget', college.id))]);
       })) + '</section>';
 }
 
@@ -729,10 +749,11 @@ function performancePage() {
     '<section class="performance-section"><h2>연구 성과</h2>' +
     (last ? '<p class="notice">최근 집계 · ' + last.year + '년차 ' + last.term + '학기</p>' :
       '<p class="notice">논문과 외부 연구비는 8월과 2월 말에 집계합니다.</p>') +
-    table(['단과대', '#월 연구 예산', '#최근 학기 논문', '#최근 학기 연구비', '#누적 논문'],
+    table(['단과대', '#1인당 월 연구비', '#학기 누적 투자', '#예상 논문', '#최근 학기 논문', '#최근 학기 연구비', '#누적 논문'],
       state.colleges.map((college) => {
         const result = last?.rows.find((item) => item.id === college.id);
-        return row([COLLEGES[college.id].name, number(money(college.research) + btn('편집', 'budget', college.id)),
+        return row([COLLEGES[college.id].name, number(perStudent(college.research) + btn('편집', 'budget', college.id)),
+          number(money(college.term?.investment ?? 0)), number(game.researchForecast(state, college) + '건'),
           number(result ? result.publications + '건' : '—'), number(result ? money(result.grants) : '—'),
           number(integer.format(college.publications) + '건')]);
       })) + '</section><section class="performance-section"><h2>학생 성과</h2>' +
@@ -742,7 +763,7 @@ function performancePage() {
         return row([COLLEGES[college.id].name, number(people(game.enrollment(state, college))),
           number(current === null ? '—' : points(current)), number(people(college.graduated)),
           number(college.graduateAchievement == null ? '—' : points(college.graduateAchievement)),
-          number(rate(college.employment))]);
+          number(rate(college.employment) + employmentDetail(college))]);
       })) + '</section>' +
     (reports.length ? '<section class="performance-section"><h2>연도별 실적</h2>' +
       table(['운영 연도', '#외부 연구비', '#졸업생', '#졸업생 학업 성취도', '#졸업생 취업률', '#자퇴 인원'],
@@ -902,7 +923,7 @@ function upgradeDialog(id) {
     (building.type === 'main' ? line('완료 후 시설 레벨 한도', 'Lv.' + next.level) : '') +
     (building.type === 'main' && next.level === SECOND_CAMPUS_LEVEL ? line('제2캠퍼스', '공사 완료 시 개방') : '') +
     (hospital ? line('완료 후 월 운영비 범위', operatingCostRange(hospital)) :
-      line('완료 후 월 유지비', money(game.facilityBenefits(upgraded, state.day + next.duration).upkeep))),
+      line('완료 후 월 유지비', money(game.upkeep(state, game.facilityBenefits(upgraded, state.day + next.duration).upkeep)))),
   () => game.startUpgrade(state, building.id), '업그레이드 시작');
 }
 
@@ -929,23 +950,60 @@ function groupUpgradeDialog(id) {
     () => game.startGroupUpgrade(state, id, quote), '일괄 업그레이드 시작');
 }
 
-function budgetDialog(id) {
-  const college = state.colleges.find((item) => item.id === id);
-  const spec = COLLEGES[id];
-  showDialog(spec.name + ' 운영 편집', '<p>월 예산은 백만 원 단위입니다. 모집 정원은 다음 입시에 적용됩니다.</p>' +
-    input('모집 정원', 'quota', college.quota, Math.max(college.quota, game.quotaLimit(state, id))) +
-    input('월 연구 예산', 'research', college.research) +
-    input('월 학생 지원비', 'support', college.support) +
-    input(spec.program, 'program', college.program),
-  (values) => game.editCollege(state, id, Object.fromEntries([...values].map(([key, value]) => [key, Number(value)]))),
-  '변경 적용');
+function employmentDetail(college) {
+  const labels = { base: '기본', legacy: '이전 실적', program: '프로그램', study: '학업', facilities: '전용시설',
+    partnership: '산학협력', reputation: '평판' };
+  const parts = Object.entries(college.employmentParts ?? {});
+  if (!parts.length) return '';
+  return '<details><summary>산정 내역</summary><small>인원 반올림 전<br>' +
+    parts.map(([k,v]) => labels[k] + ' ' + decimal.format(v) + '%p').join('<br>') + '</small></details>';
 }
 
-function supportDialog(id) {
-  const college = state.colleges.find((item) => item.id === id);
-  showDialog(COLLEGES[id].name + ' 학생 지원비', '<p>월 지원비는 재학생 만족도와 합격자의 등록 확률에 반영됩니다.</p>' +
-    input('월 학생 지원비 (백만 원)', 'support', college.support),
-  (values) => game.editCollege(state, id, { support: Number(values.get('support')) }), '변경 적용');
+function budgetDialog(id) {
+  const c = state.colleges.find(item => item.id === id);
+  const spec = COLLEGES[id];
+  const count = game.enrollment(state, c);
+  const graduating = c.cohorts.filter(group => group.years === 3).reduce((n, group) => n + group.count, 0);
+  const data = values => Object.fromEntries([...values].map(([key, value]) => [key, Number(value)]));
+  showDialog(spec.name + ' · ' + trackOf(spec).name,
+    '<p>재학생 ' + people(count) + ' · 학생 1인당 매월 만 원 단위로 입력하세요. 학생 수에 따라 지출이 달라집니다.</p>' +
+    '<div class="budget-fields">' +
+    input('모집 정원 (명)', 'quota', c.quota, Math.max(c.quota, game.quotaLimit(state, id))) +
+    input('연구비', 'research', c.research) + input('학생 지원비', 'support', c.support) +
+    input(spec.program, 'program', c.program) + '</div><div id="budget-preview" aria-live="polite"></div>',
+    values => game.editCollege(state, id, data(values)), '변경 적용');
+  const form = dialog.querySelector('form');
+  function preview() {
+    const draft = { ...c, ...data(new FormData(form)) };
+    const output = $('#budget-preview');
+    if (!form.checkValidity()) {
+      output.textContent = '정원 상한과 0 이상의 정수 입력을 확인하세요.';
+      return;
+    }
+    const fx = game.investmentEffects(state, draft);
+    const nextCount = count - graduating + draft.quota;
+    const total = game.collegeCost(draft, nextCount);
+    const current = game.collegeCost(c, count);
+    const shortage = game.monthlyCosts(state).total - current + fx.cost - state.cash;
+    output.innerHTML = line('현재 월 지출 → 변경 후', money(current) + ' → ' + money(fx.cost)) +
+      line('연간 환산', money(fx.cost * 12)) +
+      line('전원 등록 시 월 지출 · ' + people(nextCount), money(total)) +
+      (shortage > 0 ? '<p class="budget-alert">대학 월 지출 기준 보유액 부족 ' + money(shortage) + '</p>' : '') +
+      '<hr class="panel-divider"><p>현재 여건을 유지할 때의 예상 효과</p>' +
+      line('지원·프로그램 만족도', '+' + points(fx.support + fx.happiness)) +
+      line('프로그램 취업 기여', '+' + decimal.format(fx.jobs.program) + '%p') +
+      line('월 학업 성취도', points(fx.study)) +
+      line('학기 예상 논문', game.researchForecast(state, draft) + '건') +
+      '<p>취업과 학업은 재학 기간 평균을 사용합니다. 논문은 매월 정산한 실적을 8월과 2월 말에 집계합니다.</p>';
+  }
+  form.addEventListener('input', preview);
+  preview();
+}
+
+function partnershipDetails() {
+  const activity = game.partnershipActivity(state);
+  return '<small>활성도 ' + rate(activity * 100) + ' · 연구 및 기업 연계 프로그램 +' +
+    rate(activity * 15) + ' · 취업 상승 여력의 ' + rate(activity * 15) + '</small>';
 }
 
 function ventureDialog(id) {
@@ -995,7 +1053,7 @@ function reviewDialog() {
   const status = (passed) => passed ? '달성' : '미달성';
   if (dialog.open) dialog.close();
   setSpeed(0);
-  showDialog(SETTINGS.campaignYears + '년차 성적표',
+  showDialog(DIFFICULTIES[state.difficulty].name + ' · ' + SETTINGS.campaignYears + '년차 성적표',
     '<p>' + (result.passed ? '100년 도전의 목표를 모두 달성했습니다.' : '100년 도전을 마쳤습니다.') + '</p>' +
     line('종합 ' + SETTINGS.targetRank + '위 이내', report.rank + '위 · ' + status(result.rankPassed)) +
     line('마지막 ' + SETTINGS.rankWindow + '년 중 ' + SETTINGS.topRankYears + '년 이상 상위권',
@@ -1057,6 +1115,10 @@ function resetCampusView(campus) {
 
 function handleAction(action, id) {
   switch (action) {
+    case 'difficulty':
+      if (!state || state.migration) difficulty = id;
+      if (state?.migration) return migrationDialog();
+      break;
     case 'choose':
       if (choosing.has(id)) choosing.delete(id);
       else if (choosing.size < 3) choosing.add(id);
@@ -1070,7 +1132,7 @@ function handleAction(action, id) {
       return;
     case 'begin':
       if (state || choosing.size !== 3 || !placement?.point || !assessSite(placement.point).ok) return;
-      state = game.createGame([...choosing], undefined, placement.point);
+      state = game.createGame([...choosing], undefined, placement.point, difficulty);
       elapsed = 0;
       resetCampusView(1);
       selected = game.mainBuilding(state).id;
@@ -1204,7 +1266,7 @@ function handleAction(action, id) {
     case 'maintain': maintenanceDialog(id); return;
     case 'exterior': exteriorDialog(id); return;
     case 'budget': budgetDialog(id); return;
-    case 'support-budget': supportDialog(id); return;
+    case 'support-budget': budgetDialog(id); return;
     case 'venture': ventureDialog(id); return;
     case 'tuition': tuitionDialog(); return;
     case 'loan': loanDialog(false); return;
@@ -1233,6 +1295,7 @@ reducedMotion.addEventListener('change', () => {
   if (currentTab === 'campus') drawMap();
   else syncCampusAnimation();
 });
+dialog.addEventListener('cancel', event => { if (state?.migration) event.preventDefault(); });
 dialog.addEventListener('close', syncCampusAnimation);
 lightingButton.addEventListener('click', () => {
   lightingEnabled = !lightingEnabled;
@@ -1255,6 +1318,7 @@ dialog.addEventListener('submit', (event) => {
   dialog.close();
   save();
   render();
+  if (state?.reviewPending) reviewDialog();
 });
 
 $('#build-button').addEventListener('click', () => handleAction('build'));
@@ -1339,7 +1403,7 @@ canvas.addEventListener('keydown', (event) => {
 });
 
 function pendingGameTime(now) {
-  if (!state || !speed || state.reviewPending || document.hidden) return 0;
+  if (!state || !speed || state.reviewPending || dialog.open || document.hidden) return 0;
   return Math.max(0, Math.min(400, now - lastGameTick)) * speed;
 }
 
@@ -1361,5 +1425,8 @@ new ResizeObserver(drawMap).observe(canvas);
 setInterval(() => advanceGameClock(performance.now()), 80);
 
 render();
-if (state) save();
-if (state?.reviewPending) reviewDialog();
+if (state?.migration) migrationDialog();
+else if (state) {
+  save();
+  if (state.reviewPending) reviewDialog();
+}

@@ -56,7 +56,6 @@ export const SETTINGS = {
   rankWindow: 10,
   topRankYears: 7,
   studentStaffCost: .24,
-  recruitmentSupportScale: 100,
   researchWindow: 5,
 };
 
@@ -65,7 +64,7 @@ export const TUITION = { defaultAmount: 57, preferencePointsPerUnit: .25 };
 
 export const FACILITY_AGE = { graceDays: 8 * 365, wearPerYear: 4, minimum: 55 };
 export const SATISFACTION = {
-  base: 40, teaching: 20, administration: 15, housing: 10, housingTarget: .4, support: 10, amenities: 10,
+  base: 40, teaching: 20, administration: 15, housing: 10, housingTarget: .4, support: 15, amenities: 10,
   safeScore: 70, highRiskScore: 60, withdrawalRate: .05, highWithdrawalRate: .10,
 };
 
@@ -77,18 +76,33 @@ export const VENTURES = {
     operatingCost: { min: 25, max: 40 }, baseRevenue: 45, revenuePerStudent: .20, maxStudents: 200 },
 };
 
+export const DIFFICULTIES = {
+  easy: { name: '쉬움', cash: 15000, build: .8, upkeep: .8, staff: .85, research: 1.2, program: 1.2,
+    revenue: 1.2, applicants: 1.2, interest: .03, rival: -3 },
+  hard: { name: '어려움', cash: SETTINGS.cash, build: 1, upkeep: 1, staff: 1, research: 1, program: 1,
+    revenue: 1, applicants: 1, interest: SETTINGS.annualInterest, rival: 0 },
+  impossible: { name: '불가능', cash: 7000, build: 1.15, upkeep: 1.2, staff: 1.15, research: .9, program: .9,
+    revenue: .85, applicants: .85, interest: .09, rival: .5 },
+};
+
+export const TRACKS = {
+  research: { name: '연구형', focus: '논문 생산', papers: 1.8, jobs: .7, study: 1, education: .9, happiness: 0 },
+  career: { name: '취업형', focus: '취업 역량', papers: .6, jobs: 1.6, study: .8, education: .8, happiness: 0 },
+  teaching: { name: '교육형', focus: '학업·만족도', papers: .8, jobs: 1, study: 1.6, education: 1.5, happiness: 5 },
+};
+
 export const COLLEGES = {
-  humanities: { name: '인문대', category: '언어·문화', facility: '인문관', program: '인문학 연구 펠로십', appeal: 64, research: 1.05, careers: 0.92, cost: 7, color: '#9d6850' },
-  social: { name: '정경대', category: '정치·경제', facility: '정경관', program: '지역사회 조사', appeal: 69, research: 1.04, careers: 1.00, cost: 7, color: '#986352' },
-  law: { name: '법대', category: '법·제도', facility: '법학관', program: '모의재판 프로그램', appeal: 76, research: 1.02, careers: 1.15, cost: 8, color: '#906356' },
-  business: { name: '경영대', category: '경영·경제', facility: '경영관', program: '기업 연계 인턴십', appeal: 80, research: 0.88, careers: 1.25, cost: 8, color: '#91644c' },
-  science: { name: '이과대', category: '기초과학', facility: '이학관', program: '학부생 연구 참여', appeal: 70, research: 1.35, careers: 0.96, cost: 9, color: '#9c6a55' },
-  engineering: { name: '공과대', category: '공학·기술', facility: '공학관', program: '산학 공동 프로젝트', appeal: 76, research: 1.23, careers: 1.07, cost: 9, color: '#87604a' },
-  information: { name: '정보대', category: '컴퓨팅·데이터', facility: '정보관', program: '소프트웨어 산학 프로젝트', appeal: 78, research: 1.18, careers: 1.18, cost: 9, color: '#986b5e' },
-  health: { name: '생명과학대', category: '생명·바이오', facility: '생명과학관', program: '생명과학 현장실습', appeal: 78, research: 1.10, careers: 1.22, cost: 9, color: '#a37359' },
-  arts: { name: '예술대', category: '예술·창작', facility: '예술관', program: '전시·공연 제작 지원', appeal: 72, research: 0.83, careers: 1.12, cost: 8, color: '#ab7356' },
-  education: { name: '사범대', category: '교육·실습', facility: '교육관', program: '학교 현장실습', appeal: 68, research: 0.90, careers: 1.22, cost: 7, color: '#937451' },
-  medicine: { name: '의과대', category: '의학·임상', facility: '의학관', program: '임상 실습 프로그램', appeal: 84, research: 1.30, careers: 1.25, cost: 12, color: '#8e7770' },
+  humanities: { track: 'research', name: '인문대', category: '언어·문화', facility: '인문관', program: '인문학 연구 펠로십', appeal: 64, research: 1.05, careers: 0.92, cost: 7, color: '#9d6850' },
+  social: { track: 'teaching', name: '정경대', category: '정치·경제', facility: '정경관', program: '지역사회 조사', appeal: 69, research: 1.04, careers: 1.00, cost: 7, color: '#986352' },
+  law: { track: 'career', name: '법대', category: '법·제도', facility: '법학관', program: '모의재판 프로그램', appeal: 76, research: 1.02, careers: 1.15, cost: 8, color: '#906356' },
+  business: { track: 'career', name: '경영대', category: '경영·경제', facility: '경영관', program: '기업 연계 인턴십', appeal: 80, research: 0.88, careers: 1.25, cost: 8, color: '#91644c' },
+  science: { track: 'research', name: '이과대', category: '기초과학', facility: '이학관', program: '학부생 연구 참여', appeal: 70, research: 1.35, careers: 0.96, cost: 9, color: '#9c6a55' },
+  engineering: { track: 'career', name: '공과대', category: '공학·기술', facility: '공학관', program: '산학 공동 프로젝트', appeal: 76, research: 1.23, careers: 1.07, cost: 9, color: '#87604a' },
+  information: { track: 'research', name: '정보대', category: '컴퓨팅·데이터', facility: '정보관', program: '소프트웨어 산학 프로젝트', appeal: 78, research: 1.18, careers: 1.18, cost: 9, color: '#986b5e' },
+  health: { track: 'research', name: '생명과학대', category: '생명·바이오', facility: '생명과학관', program: '생명과학 현장실습', appeal: 78, research: 1.10, careers: 1.22, cost: 9, color: '#a37359' },
+  arts: { track: 'teaching', name: '예술대', category: '예술·창작', facility: '예술관', program: '전시·공연 제작 지원', appeal: 72, research: 0.83, careers: 1.12, cost: 8, color: '#ab7356' },
+  education: { track: 'teaching', name: '사범대', category: '교육·실습', facility: '교육관', program: '학교 현장실습', appeal: 68, research: 0.90, careers: 1.22, cost: 7, color: '#937451' },
+  medicine: { track: 'research', name: '의과대', category: '의학·임상', facility: '의학관', program: '임상 실습 프로그램', appeal: 84, research: 1.30, careers: 1.25, cost: 12, color: '#8e7770' },
 };
 
 export const FACILITIES = {

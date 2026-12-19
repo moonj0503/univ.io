@@ -1,4 +1,4 @@
-import { AMENITIES, buildingSpec, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_AGE, GRID, LIBRARY_EFFECT, PAVING, RIVALS, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, TUITION, UNIVERSITY_COUNT, UPGRADE_LEVELS, VENTURES } from './catalog.js';
+import { DIFFICULTIES, TRACKS, AMENITIES, buildingSpec, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_AGE, GRID, LIBRARY_EFFECT, PAVING, RIVALS, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, TUITION, UNIVERSITY_COUNT, UPGRADE_LEVELS, VENTURES } from './catalog.js';
 
 const DAY_MS = 86400000;
 const firstDay = Date.UTC(SETTINGS.startYear, 2, 1);
@@ -25,7 +25,10 @@ export function assessMainPlacement(x, y) {
   return fitsGrid(FACILITIES.main, GRID, x, y) ? success : failure('본관 전체가 캠퍼스 부지 안에 들어와야 합니다.');
 }
 
-export function createGame(ids, seed = Date.now(), mainPosition) {
+const rules = state => DIFFICULTIES[state?.difficulty ?? 'hard'];
+
+export function createGame(ids, seed = Date.now(), mainPosition, difficulty = 'hard') {
+  if (!Object.hasOwn(DIFFICULTIES, difficulty)) throw new Error('난이도를 선택해 주세요.');
   if (ids.length !== 3 || new Set(ids).size !== 3 || ids.some((id) => !Object.hasOwn(COLLEGES, id))) {
     throw new Error('개교할 단과대 3곳을 골라 주세요.');
   }
@@ -34,7 +37,7 @@ export function createGame(ids, seed = Date.now(), mainPosition) {
     if (!result.ok) throw new Error(result.message);
   }
   const state = {
-    version: 1, day: 0, campaignYear: 0, rng: (seed >>> 0) || 1, cash: SETTINGS.cash,
+    version: 2, difficulty, day: 0, campaignYear: 0, rng: (seed >>> 0) || 1, cash: DIFFICULTIES[difficulty].cash,
     debt: 0, tuition: TUITION.defaultAmount, nextBuilding: 1, parcels: [], colleges: ids.map(newCollege), buildings: [],
     current: newLedger(), admissions: [], reports: [], researchTerms: [], ventures: {}, ventureResults: {},
     news: [], reviewPending: false, campaignReviewed: false,
@@ -51,7 +54,8 @@ export function gameDate(day) {
 export function readSave(value) {
   try {
     const state = JSON.parse(value);
-    if (state?.version !== 1 || !Number.isInteger(state.day) || state.day < 0 ||
+    if (![1, 2].includes(state?.version) ||
+      (state.version === 2 && !Object.hasOwn(DIFFICULTIES, state.difficulty)) || !Number.isInteger(state.day) || state.day < 0 ||
       !Number.isInteger(state.campaignYear) || !Number.isInteger(state.rng) ||
       (state.expansionLevel !== undefined && (!Number.isInteger(state.expansionLevel) ||
         state.expansionLevel < 0 || state.expansionLevel > 6)) ||
@@ -66,7 +70,8 @@ export function readSave(value) {
       !Number.isFinite(state.cash) || !Number.isFinite(state.debt) ||
       (state.tuition !== undefined && !validAmount(state.tuition)) ||
       !Array.isArray(state.colleges) || state.colleges.length < 3 ||
-      state.colleges.some((college) => !Object.hasOwn(COLLEGES, college.id) || !Array.isArray(college.cohorts)) ||
+      state.colleges.some((college) => !Object.hasOwn(COLLEGES, college.id) || !Array.isArray(college.cohorts) ||
+        options.some(key => !validAmount(college[key]))) ||
       !Array.isArray(state.buildings) || state.buildings.some((building) => !validSavedBuilding(building)) ||
       (state.shuttleRoutes !== undefined && !validShuttleRoutes(state)) ||
       !Array.isArray(state.admissions) || !Array.isArray(state.reports) ||
@@ -91,6 +96,25 @@ export function readSave(value) {
     }
     state.tuition ??= TUITION.defaultAmount;
     if (!mainBuilding(state)) addMainBuilding(state);
+    if (state.version === 1) {
+      state.version = 2;
+      state.difficulty = 'hard';
+      state.migration = { before: 0, after: 0 };
+      for (const c of state.colleges) {
+        const count = enrollment(state, c) || c.quota || 50;
+        for (const key of options) {
+          state.migration.before += c[key];
+          c[key] = Math.round(c[key] * 100 / count);
+        }
+        state.migration.after = round(state.migration.after + collegeCost(c, count));
+        for (const cohort of c.cohorts) {
+          const base = 46 * COLLEGES[c.id].careers;
+          const old = (cohort.career ?? 0) + facilityStrength(state, c.id) * 4 * cohort.months;
+          cohort.components = { legacy: Math.min(old, (97 - base) * cohort.months) };
+          delete cohort.career;
+        }
+      }
+    }
     return state;
   } catch {
     return null;
@@ -113,6 +137,18 @@ function validSavedBuilding(building) {
   return upgrade === undefined || (upgrade && upgrade.level === level + 1 &&
     upgrade.level <= UPGRADE_LEVELS.length && Number.isInteger(upgrade.startDay) &&
     Number.isInteger(upgrade.completeDay) && upgrade.completeDay > upgrade.startDay);
+}
+
+export function selectDifficulty(state, difficulty) {
+  if (!state.migration || !Object.hasOwn(DIFFICULTIES, difficulty)) return failure('난이도를 변경할 수 없습니다.');
+  state.difficulty = difficulty;
+  delete state.migration;
+  const date = gameDate(state.day);
+  const months = (date.month + 9) % 6 + 1;
+  if (state.campaignYear && !(months === 6 && gameDate(state.day + 1).day === 1)) {
+    for (const c of state.colleges) accumulateResearch(c, investmentEffects(state, c), months);
+  }
+  return success;
 }
 
 function nextRandom(state, field = 'rng') {
@@ -503,8 +539,8 @@ export function editPaving(state, points, layer, remove = false, campus = 1) {
   return success;
 }
 
-export function constructionCost(type) {
-  return FACILITIES[type].cost * SETTINGS.constructionMultiplier;
+export function constructionCost(type, state) {
+  return round(FACILITIES[type].cost * SETTINGS.constructionMultiplier * rules(state).build);
 }
 
 function fitsGrid(spec, grid, x, y) {
@@ -547,7 +583,7 @@ export function assessPlacement(state, type, x, y, campus = 1) {
       return failure('기존 대학병원과 같은 캠퍼스에서 변을 맞대어 지어 주세요.');
     }
   }
-  if (state.cash < constructionCost(type)) return failure('공사비가 부족합니다.');
+  if (state.cash < constructionCost(type, state)) return failure('공사비가 부족합니다.');
   return success;
 }
 
@@ -555,7 +591,7 @@ export function startBuilding(state, type, x, y, campus = 1) {
   const validation = assessPlacement(state, type, x, y, campus);
   if (!validation.ok) return validation;
   const spec = FACILITIES[type];
-  const cost = constructionCost(type);
+  const cost = constructionCost(type, state);
   state.cash = round(state.cash - cost);
   state.current.capital = round(state.current.capital + cost);
   const completeDay = state.day + spec.duration;
@@ -641,7 +677,7 @@ export function nextUpgrade(state, building) {
   const spec = FACILITIES[building.type];
   return {
     level: current + 1,
-    cost: Math.ceil(spec.cost * tier.costRate),
+    cost: Math.ceil(spec.cost * tier.costRate * rules(state).build),
     duration: Math.ceil(spec.duration * tier.durationRate),
   };
 }
@@ -732,7 +768,8 @@ export function editCollege(state, id, change) {
   if (options.some((key) => !validAmount(next[key]))) {
     return failure('월 예산은 백만 원 단위로 0 이상의 정수를 입력해 주세요.');
   }
-  const increase = sum(options.map((key) => next[key] - college[key]));
+  const count = enrollment(state, college) || next.quota;
+  const increase = collegeCost(next, count) - collegeCost(college, count);
   if (increase > 0 && state.cash < monthlyCosts(state).total + increase) {
     return failure('현금이 부족해 월 운영 예산을 늘릴 수 없습니다.');
   }
@@ -803,7 +840,7 @@ export function hospitalFinances(state, ...levels) {
   const medicalCollege = state.colleges.find(({ id }) => id === FACILITIES[facility].requiresCollege);
   const students = medicalCollege ? enrollment(state, medicalCollege) : 0;
   const multiplier = sum(levels.map((level) => UPGRADE_LEVELS[level - 1].multiplier));
-  const revenue = round((baseRevenue + Math.min(maxStudents, students) * revenuePerStudent) * multiplier);
+  const revenue = round(rules(state).revenue * (baseRevenue + Math.min(maxStudents, students) * revenuePerStudent) * multiplier);
   return { revenue, minCost: operatingCost.min * multiplier, maxCost: operatingCost.max * multiplier };
 }
 
@@ -824,14 +861,13 @@ export function ventureProjection(state, id) {
   }
   const maturity = Math.min(1, (months + 1) / 12);
   const alumni = id === 'alumni' ? alumniOutcomes(state) : null;
-  const papers = sum((state.researchTerms ?? []).slice(-2).flatMap((term) => term.rows.map((row) => row.publications)));
   const reach = id === 'extension' ? Math.min(1, enrollment(state) / 1100) :
-    id === 'partnership' ? Math.min(1, papers / 120) :
+    id === 'partnership' ? partnershipReach(state) :
       Math.min(1, alumni.graduates / 1000) * Math.max(0, (alumni.quality - 35) / 65);
   const effectiveBudget = Math.min(40, budget) +
     Math.min(35, Math.max(0, budget - 40)) * .40 + Math.max(0, budget - 75) * .16;
-  const normalRevenue = round(alumni ? reach * (62 + effectiveBudget * maturity * 2.5) :
-    effectiveBudget * (.36 + maturity * (.79 + reach * 1.75)));
+  const normalRevenue = round(rules(state).revenue * (alumni ? reach * (62 + effectiveBudget * maturity * 2.5) :
+    effectiveBudget * (.36 + maturity * (.79 + reach * 1.75))));
   const downturnChance = budget > 0 ? venture.downturnChance : 0;
   const badRevenue = round(Math.min(normalRevenue * .45, budget * .75));
   const revenue = round(normalRevenue * (1 - downturnChance) + badRevenue * downturnChance);
@@ -856,18 +892,27 @@ export function editVenture(state, id, budget) {
   return success;
 }
 
-function monthlyCosts(state, ventureCosts = sum(Object.keys(VENTURES).map((id) => ventureProjection(state, id).cost))) {
-  const staff = state.campaignYear
+export function collegeCost(college, count) {
+  return round(sum(options.map(key => college[key])) * count / 100);
+}
+
+export function upkeep(state, amount) {
+  return round(amount * rules(state).upkeep);
+}
+
+export function monthlyCosts(state, ventureCosts = sum(Object.keys(VENTURES).map((id) => ventureProjection(state, id).cost))) {
+  const staff = round(rules(state).staff * (state.campaignYear
     ? round(27 + sum(state.colleges.map((college) => COLLEGES[college.id].cost)) + enrollment(state) * SETTINGS.studentStaffCost)
-    : 15 + state.colleges.length * 3;
+    : 15 + state.colleges.length * 3));
   const facilities = sum(state.buildings.filter((building) => building.completeDay <= state.day)
-    .map((building) => facilityBenefits(building, state.day).upkeep));
-  const programs = sum(state.colleges.flatMap((college) => options.map((key) => college[key])));
-  const interest = round(state.debt * SETTINGS.annualInterest / 12);
+    .map((building) => upkeep(state, facilityBenefits(building, state.day).upkeep)));
+  const programs = round(sum(state.colleges.map(c => collegeCost(c, enrollment(state, c)))));
+  const interest = round(state.debt * rules(state).interest / 12);
   return { staff, facilities, programs, interest, ventureCosts, total: staff + facilities + programs + interest + ventureCosts };
 }
 
 function monthlyAccounting(state) {
+  const partnership = partnershipActivity(state);
   const { current } = state;
   const income = enrollment(state) * state.tuition / 100;
   const ventures = current.ventures ??= {};
@@ -902,35 +947,89 @@ function monthlyAccounting(state) {
   const previousCash = state.cash;
   state.cash = round(state.cash + income + ventureRevenue - costs.total);
   if (previousCash >= 0 && state.cash < 0) {
-    notify(state, 'finance', '운영 자금 부족', '운영비를 줄이거나 재정 탭에서 대출을 신청할 수 있습니다.');
+    notify(state, 'finance', '운영 자금 부족', '부족액 ' + -state.cash + '백만 원 · 예산을 줄이거나 대출을 신청하세요.');
   }
-  const learning = libraryEffects(state).learning;
+  if (!state.campaignYear) return;
   const students = enrollment(state);
-  const seats = Math.min(10, campusCapacity(state) / Math.max(students, 180) * 4);
-  const administrationLoad = Math.max(0, 1 - administrationCapacity(state) / Math.max(students, 1));
-  const satisfaction = students ? campusSatisfaction(state, students) : null;
-  for (const college of state.colleges) {
-    if (satisfaction && enrollment(state, college)) {
-      const { total = 0, months = 0 } = college.satisfaction ?? {};
-      college.satisfaction = { total: round(total + collegeSatisfaction(satisfaction, college).score), months: months + 1 };
-    }
-    const careerImpact = (college.support * 1.65 + college.program * 1.9) * COLLEGES[college.id].careers;
-    const academicImpact = limit(56 + seats + college.support * .8 + college.program * 1.2 + learning -
-      administrationLoad * 24, 0, 100);
-    for (const cohort of college.cohorts) {
-      cohort.career += careerImpact;
-      cohort.study = (cohort.study ?? 64 * cohort.months) + academicImpact;
+  const common = students && campusSatisfaction(state, students);
+  for (const c of state.colleges) {
+    const effects = investmentEffects(state, c, partnership);
+    accumulateResearch(c, effects);
+    if (!enrollment(state, c)) continue;
+    const { total = 0, months = 0 } = c.satisfaction ?? {};
+    c.satisfaction = { total: round(total + collegeSatisfaction(state, common, c, effects).score), months: months + 1 };
+    for (const cohort of c.cohorts) {
+      const components = cohort.components ??= {};
+      for (const [key, value] of Object.entries(effects.jobs)) components[key] = (components[key] ?? 0) + value;
+      cohort.study = (cohort.study ?? 64 * cohort.months) + effects.study;
       cohort.months++;
     }
   }
 }
 
+function partnershipReach(state) {
+  const papers = sum((state.researchTerms ?? []).slice(-2).flatMap(t => t.rows.map(r => r.publications)));
+  return Math.min(1, papers / 120);
+}
+
+export function partnershipActivity(state) {
+  const { budget, months } = ventureState(state, 'partnership');
+  if (!budget || ventureFacility(state, 'partnership').status !== 'ready') return 0;
+  return partnershipReach(state) * Math.min(1, (months + 1) / 12) * Math.min(1, budget / 40);
+}
+
+function programStrength(state, c, activity) {
+  const linked = ['business', 'engineering', 'information'].includes(c.id);
+  return c.program / (c.program + 8) * rules(state).program * (linked ? 1 + activity * .15 : 1);
+}
+
+// All student budgets are in 10,000 won. The ledger uses millions of won.
+export function investmentEffects(state, c, activity = partnershipActivity(state)) {
+  const spec = COLLEGES[c.id];
+  const track = TRACKS[spec.track];
+  const strength = programStrength(state, c, activity);
+  const support = supportImpact(c.support);
+  const count = enrollment(state, c);
+  const students = Math.max(1, enrollment(state));
+  const library = libraryEffects(state);
+  const labs = facilityStrength(state, c.id);
+  const seats = Math.min(10, campusCapacity(state) / Math.max(students, 180) * 4);
+  const overload = Math.max(0, 1 - administrationCapacity(state) / students);
+  const study = limit(56 + seats + support * 3 + strength * track.study * 30 + library.learning - overload * 24, 0, 100);
+  const room = 99 - 46 * spec.careers;
+  const jobs = {
+    program: room * .4 * Math.min(1, strength * track.jobs),
+    study: room * .2 * Math.min(1, study / 95),
+    facilities: room * .15 * Math.min(1, labs / 3),
+    partnership: room * .15 * activity,
+    reputation: room * .1 * Math.min(1, (UNIVERSITY_COUNT - currentRank(state)) / (UNIVERSITY_COUNT - 3)),
+  };
+  const researchCost = round(c.research * count / 100);
+  const papers = count ? (1 + Math.min(6, labs) * 1.5 + 2.5 * Math.sqrt(researchCost) + 4 * strength * track.papers)
+    * spec.research * (1 + library.research / 100) * (1 + activity * .15) * rules(state).research : 0;
+  return { jobs, study, papers, researchCost, cost: collegeCost(c, count),
+    support: round(SATISFACTION.support * support), happiness: round(track.happiness * Math.min(1, strength)) };
+}
+
+function accumulateResearch(college, effects, months = 1) {
+  const term = college.term ??= { papers: 0, investment: 0 };
+  term.papers += months * effects.papers / 6;
+  term.investment = round(term.investment + months * effects.researchCost);
+}
+
+export function researchForecast(state, c) {
+  const date = gameDate(state.day);
+  const monthsLeft = [2,8].includes(date.month) && gameDate(state.day + 1).day === 1
+    ? 6 : 5 - (date.month + 9) % 6;
+  return Math.round((c.term?.papers ?? 0) + investmentEffects(state, c).papers * monthsLeft / 6);
+}
+
 function evaluateResearch(state, term) {
-  const libraryMultiplier = 1 + libraryEffects(state).research / 100;
   const rows = state.colleges.map((college) => {
-    const strength = COLLEGES[college.id].research;
     const labs = facilityStrength(state, college.id);
-    const papers = Math.round((2 + labs * 5 + college.research * 0.85 + college.program * 0.20) * strength * libraryMultiplier);
+    const papers = Math.round(college.term?.papers ?? 0);
+    const investment = college.term?.investment ?? 0;
+    delete college.term;
     const grant = round(Math.min(papers, 14) * (2.55 + labs * .32) + Math.max(0, papers - 14) * 1.20);
     college.publications += papers;
     college.annualPublications += papers;
@@ -938,21 +1037,23 @@ function evaluateResearch(state, term) {
     state.current.grants = round(state.current.grants + grant);
     state.current.revenue = round(state.current.revenue + grant);
     state.cash = round(state.cash + grant);
-    return { id: college.id, publications: papers, grants: grant };
+    return { id: college.id, publications: papers, grants: grant, investment };
   });
   (state.researchTerms ??= []).push({ year: state.campaignYear, term, rows });
 }
 
 function educationScore(state) {
   const learners = enrollment(state);
-  const support = sum(state.colleges.map((college) => college.support + college.program * 0.6)) / state.colleges.length;
+  const activity = partnershipActivity(state);
+  const programs = sum(state.colleges.map(c => enrollment(state, c) * programStrength(state, c, activity)
+    * TRACKS[COLLEGES[c.id].track].education)) / Math.max(1, learners);
   const labs = sum(state.buildings.filter((building) => FACILITIES[building.type].college && building.completeDay <= state.day)
     .map((building) => facilityBenefits(building, state.day).strength));
   const space = Math.min(26, campusCapacity(state) / Math.max(learners, 180) * 13);
   const housing = Math.min(12, residentCapacity(state) / Math.max(learners, 150) * 28);
   const overload = Math.max(0, 1 - Math.min(campusCapacity(state), administrationCapacity(state)) / Math.max(learners, 1));
   const recruitmentPressure = admissionOutlook(state, true).pressure;
-  return Math.round(limit(34 + space + labs * 3 + support * 1.15 + housing + libraryEffects(state).education -
+  return Math.round(limit(34 + space + labs * 3 + programs * 18 + housing + libraryEffects(state).education -
     overload * 28 - recruitmentPressure * 8, 0, 100));
 }
 
@@ -973,7 +1074,7 @@ function amenityContributions(state) {
   }));
 }
 
-const supportImpact = (budget) => budget / (budget + 12);
+const supportImpact = (budget) => budget / (budget + 5);
 
 function campusSatisfaction(state, students) {
   return {
@@ -985,17 +1086,17 @@ function campusSatisfaction(state, students) {
   };
 }
 
-function collegeSatisfaction(common, college) {
-  const support = round(SATISFACTION.support * supportImpact(college.support));
-  return { ...common, support, score: round(limit(sum(Object.values(common)) + support, 0, 100)) };
+function collegeSatisfaction(state, common, college, effects = investmentEffects(state, college)) {
+  const { support, happiness } = effects;
+  return { ...common, support, happiness, score: round(limit(sum(Object.values(common)) + support + happiness, 0, 100)) };
 }
 
 export function studentSatisfaction(state, college = null) {
   const students = enrollment(state);
   if (!students || (college && !enrollment(state, college))) return { score: null };
   const common = campusSatisfaction(state, students);
-  if (college) return collegeSatisfaction(common, college);
-  const weighted = sum(state.colleges.map((item) => collegeSatisfaction(common, item).score * enrollment(state, item)));
+  if (college) return collegeSatisfaction(state, common, college);
+  const weighted = sum(state.colleges.map((item) => collegeSatisfaction(state, common, item).score * enrollment(state, item)));
   return { score: round(weighted / students) };
 }
 
@@ -1043,7 +1144,7 @@ export function studentPreference(state, college = null) {
   const base = 39;
   const quality = (educationScore(state) - 45) * 0.25;
   const housing = Math.min(16, residentCapacity(state) / Math.max(220, enrollment(state)) * 26);
-  const supportFor = (item) => 20 * supportImpact(item.support);
+  const supportFor = (item) => 15 * supportImpact(item.support);
   const support = college ? supportFor(college) : sum(state.colleges.map(supportFor)) / state.colleges.length;
   const tuition = (TUITION.defaultAmount - state.tuition) * TUITION.preferencePointsPerUnit;
   const facilities = amenityContributions(state);
@@ -1053,12 +1154,6 @@ export function studentPreference(state, college = null) {
   const score = round(limit(raw - Math.max(0, raw - 72) * .42, 0, 100));
   return { score, base, quality: round(quality), housing: round(housing), support: round(support),
     tuition, difficulty: round(score - raw), amenities, facilities, ...exterior };
-}
-
-function recruitmentSupport(budget) {
-  const scale = SETTINGS.recruitmentSupportScale;
-  const extra = Math.max(0, budget - scale);
-  return Math.min(budget, scale) + scale * Math.log1p(extra / scale);
 }
 
 function admit(state) {
@@ -1074,8 +1169,9 @@ function admit(state) {
     remainingQuotas -= quota;
     const appeal = COLLEGES[college.id].appeal;
     const preference = preferences[index];
-    const pool = Math.round(appeal * 0.61 + quality * 0.26 + reputation * 29.7 +
-      recruitmentSupport(college.support) * 1.2 + preference.amenities * 0.5 + (nextRandom(state) - 0.5) * 12);
+    const pool = Math.round((appeal * .61 + quality * .26 + reputation * 29.7 +
+      preference.amenities * .5 + (nextRandom(state) - .5) * 12) *
+      (1 + .3 * supportImpact(college.support)) * rules(state).applicants);
     const applicantScores = Array.from({ length: pool }, () => Math.round(limit(
       38 + quality * 0.24 + reputation * 14.3 + nextRandom(state) * 39, 0, 100))).sort((a, b) => b - a);
     const accepted = [];
@@ -1087,7 +1183,7 @@ function admit(state) {
       if (nextRandom(state) < yieldRate) enrolled++;
     }
     if (enrolled) {
-      college.cohorts.push({ count: enrolled, years: 0, career: 0, months: 0 });
+      college.cohorts.push({ count: enrolled, years: 0, components: {}, months: 0 });
       remaining -= enrolled;
     }
     return { id: college.id, quota, applicants: pool, offers: accepted.length, enrolled,
@@ -1105,31 +1201,34 @@ function graduate(state) {
     college.graduated = 0;
     college.hired = 0;
     let achievement = 0;
+    const breakdown = {};
     for (const cohort of college.cohorts) {
       cohort.years++;
       if (cohort.years < 4) continue;
       const base = 46 * COLLEGES[college.id].careers;
-      const facilities = facilityStrength(state, college.id);
-      const employment = limit(base + cohort.career / Math.max(cohort.months, 1) + facilities * 4,
-        0, 97);
+      const parts = { base };
+      for (const [key, total] of Object.entries(cohort.components ?? {})) parts[key] = total / Math.max(1, cohort.months);
+      for (const [key, value] of Object.entries(parts)) breakdown[key] = (breakdown[key] ?? 0) + value * cohort.count;
+      const employment = limit(sum(Object.values(parts)), 0, 99);
       college.graduated += cohort.count;
       college.hired += Math.round(cohort.count * employment / 100);
       achievement += cohortAchievement(cohort) * cohort.count;
     }
     college.cohorts = college.cohorts.filter((cohort) => cohort.years < 4);
-    college.employment = college.graduated ? Math.round(college.hired / college.graduated * 100) : null;
+    college.employmentParts = Object.fromEntries(Object.entries(breakdown).map(([k,v]) => [k, round(v / college.graduated)]));
+    college.employment = college.graduated ? Math.min(99, Math.round(college.hired / college.graduated * 100)) : null;
     college.graduateAchievement = college.graduated ? round(achievement / college.graduated) : null;
   }
 }
 
-function universityRankings(score, year) {
+function universityRankings(score, year, offset = 0) {
   return [
     { id: 'player', name: '우리 대학', score },
     ...RIVALS.map(([name, base], i) => {
       const progress = 1 - Math.exp(-year / (31 + i % 5 * 7));
       const gain = Math.min(16, (99.1 - base) * .90) * progress;
       const investmentCycle = Math.sin(year * .31 + i * 1.7) * (i < 4 ? .75 : 1.6);
-      return { id: 'rival-' + i, name, score: round(limit(base + gain + investmentCycle, 0, 99.8)) };
+      return { id: 'rival-' + i, name, score: round(limit(base + gain + investmentCycle + offset, 0, 99.8)) };
     }),
   ].sort((a, b) => b.score - a.score).map((entry, index) => ({ ...entry, rank: index + 1 }));
 }
@@ -1139,7 +1238,7 @@ export function currentRank(state) {
 }
 
 export function rankingRows(state) {
-  const rankings = state.reports.at(-1)?.rankings ?? universityRankings(0, 0);
+  const rankings = state.reports.at(-1)?.rankings ?? universityRankings(0, 0, rules(state).rival);
   return rankings.filter((entry) => entry.rank <= 9 || entry.id === 'player');
 }
 
@@ -1187,10 +1286,10 @@ function annualReview(state) {
   const scores = {
     education: Math.round(educationScore(state) * (.7 + .003 * condition)),
     research: Math.min(100, Math.round(12 + researchAverage * .82)),
-    employment: graduates ? Math.round(employed / graduates * 100) : 0,
+    employment: graduates ? Math.min(99, Math.round(employed / graduates * 100)) : 0,
   };
   const score = round(sum(Object.values(scores)) / 3);
-  const rankings = universityRankings(score, state.campaignYear);
+  const rankings = universityRankings(score, state.campaignYear, rules(state).rival);
   const rank = rankings.find((entry) => entry.id === 'player').rank;
   const balance = round(state.current.revenue - state.current.spending);
   state.reports.push({ year: state.campaignYear, scores, score, rank, rankings, graduates, employed, withdrawals, publications, researchAverage,
@@ -1205,7 +1304,7 @@ function annualReview(state) {
 }
 
 export function advanceDays(state, count) {
-  for (let i = 0; i < count && !state.reviewPending; i++) {
+  for (let i = 0; i < count && !state.migration && !state.reviewPending; i++) {
     state.day++;
     const date = gameDate(state.day);
     for (const building of state.buildings.filter((item) => item.completeDay === state.day)) {
