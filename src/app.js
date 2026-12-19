@@ -54,6 +54,8 @@ let zoom = 1;
 let pan = { x: 0, y: 0 };
 let drag = null;
 let toastTimer;
+let newsTimer;
+let lastNews = state?.news[0];
 let dialogSubmit = null;
 const walkCache = new Map();
 let mapScene = null;
@@ -104,7 +106,48 @@ function setSpeed(value) {
   syncCampusAnimation();
 }
 
+function hideNewsAlert() {
+  clearTimeout(newsTimer);
+  $('#news-alert').hidden = true;
+}
+
+function renderInbox() {
+  const messages = state?.news ?? [];
+  const unread = messages.filter(entry => entry.unread).length;
+  $('#inbox').hidden = !state;
+  $('#unread').hidden = !unread;
+  $('#unread').textContent = unread || '';
+  $('#inbox').setAttribute('aria-label', unread ? '수신함 · 안 읽은 소식 ' + unread + '건' : '수신함');
+  if (messages[0] === lastNews) return;
+  hideNewsAlert();
+  const added = messages.indexOf(lastNews);
+  lastNews = messages[0];
+  if (!lastNews || !unread || state.reviewPending) return;
+  const count = added < 0 ? unread : added;
+  const alert = $('#news-alert');
+  alert.textContent = lastNews.title + (count > 1 ? ' 외 ' + (count - 1) + '건' : '');
+  alert.hidden = false;
+  newsTimer = setTimeout(hideNewsAlert, 3500);
+}
+
+function openInbox() {
+  if (!state) return;
+  hideNewsAlert();
+  const rows = state.news.map(entry => {
+    const date = game.gameDate(entry.day);
+    return '<li><strong>' + (entry.unread ? '<span class="news-new">새 소식</span>' : '') +
+      html(entry.title) + '</strong><small>' + date.year + '년 ' + calendar(entry.day) + '</small>' +
+      '<p>' + html(entry.detail) + '</p></li>';
+  }).join('');
+  showDialog('수신함', rows ? '<ul class="news" tabindex="0" aria-label="캠퍼스 소식">' + rows + '</ul>' :
+    '<p>아직 도착한 캠퍼스 소식이 없습니다.</p>', () => ({ ok: true }), '닫기', '');
+  game.markNewsRead(state);
+  renderInbox();
+  save();
+}
+
 function renderHeader() {
+  renderInbox();
   $('#year').textContent = DIFFICULTIES[state?.difficulty ?? difficulty].name + ' · ' + (state?.campaignYear ? '운영 ' + state.campaignYear + '년차' : '개교 준비');
   $('#date').textContent = calendar(state?.day ?? 0);
   $('#cash').textContent = money(state?.cash ?? DIFFICULTIES[difficulty].cash);
@@ -156,18 +199,15 @@ function facilityEffect(building, day) {
   return '정원 상한 +' + people(effects.capacity) + ' · 전공 성과 ' + decimal.format(effects.strength) + '배';
 }
 
-function difficultyPicker(migration = false) {
+function difficultyPicker() {
   return '<div class="difficulty">' + Object.entries(DIFFICULTIES).map(([id, spec]) =>
     '<button type="button" data-action="difficulty" data-id="' + id + '" aria-pressed="' +
-    (difficulty === id) + '">' + spec.name + '</button>').join('') + '</div>' +
-    '<p class="difficulty-note">' + (migration ? '기존 자금 유지' : '설립 자금 ' + money(DIFFICULTIES[difficulty].cash)) +
-    ' · 건설비 ' + rate(DIFFICULTIES[difficulty].build * 100) + ' · 금리 ' +
-    rate(DIFFICULTIES[difficulty].interest * 100) + '<br>선택 후에는 난이도를 바꿀 수 없습니다.</p>';
+    (difficulty === id) + '">' + spec.name + '</button>').join('') + '</div>';
 }
 
 function migrationDialog() {
   const { before, after } = state.migration;
-  showDialog('기존 대학 난이도 선택', difficultyPicker(true) +
+  showDialog('기존 대학 난이도 선택', difficultyPicker() +
     '<p>학생 1인당 예산으로 변경합니다. 재학생이 없는 단과대는 모집 정원 기준으로 환산합니다. 진행 중인 학기의 연구비는 기존 예산으로 추정합니다.</p>' +
     line('기존 월 예산', money(before)) + line('환산 월 예산', money(after)) +
     line('예산 차이', money(after - before)), () => game.selectDifficulty(state, difficulty), '난이도 확정', '');
@@ -189,11 +229,8 @@ function kickoffPanel() {
 }
 
 function overviewPanel() {
-  const news = state.news.slice(0, 4).map((entry) => `
-    <li><strong>${html(entry.title)}</strong><small>${calendar(entry.day)} · ${html(entry.detail)}</small></li>`).join('');
   const prep = state.campaignYear === 0;
   const main = game.mainBuilding(state);
-  const remaining = game.gameDate(state.day);
   const outlook = game.admissionOutlook(state, true);
   const worn = state.buildings.filter((building) => !building.maintenance && building.completeDay <= state.day &&
     game.facilityCondition(building, state.day) <= 80);
@@ -213,10 +250,7 @@ function overviewPanel() {
         rate(game.facilityCondition(building, state.day)) + '</span>' + btn('시설 보기', 'select-building', building.id) + '</li>').join('') +
       '</ul>' : '') +
     '<div class="panel-actions">' + btn('선호도 관리', 'go-admissions') + btn('셔틀 노선', 'shuttle-routes') + '</div>' +
-    (prep ? line('첫 신입생 등록', (SETTINGS.startYear + 1) + '년 3월 1일') : '') +
-    '<hr class="panel-divider"><h3>캠퍼스 소식</h3>' +
-    (news ? '<ul class="news">' + news + '</ul>' :
-      '<p class="notice">' + (remaining.month === 3 && prep ? '건설을 주문한 뒤 상단 배속 버튼으로 시간을 진행하세요.' : '준공과 입시 결과가 여기에 표시됩니다.') + '</p>');
+    (prep ? line('첫 신입생 등록', (SETTINGS.startYear + 1) + '년 3월 1일') : '');
 }
 
 function facilityMenu() {
@@ -414,7 +448,8 @@ function routesForCampus(campus) {
   const buildings = game.campusBuildings(state, campus);
   const paving = game.pavingForCampus(state, campus);
   const key = [landRevision(campus), pavingRevision(paving), ...buildings.map((building) =>
-    [building.id, building.type, building.x, building.y, building.completeDay <= state.day].join(','))].join('|');
+    [building.id, building.type, building.x, building.y, building.exterior, building.footprintHeight,
+      building.completeDay <= state.day].join(','))].join('|');
   const cached = walkCache.get(campus);
   if (cached?.key === key) return cached;
   const shuttleLegs = new Map(buildings.filter((building) => game.shuttleStopStatus(state, building) === 'ready')
@@ -775,6 +810,9 @@ function performancePage() {
 
 function rankingsPage() {
   const last = state.reports.at(-1);
+  const projects = last?.investments ?? [];
+  const newInvestments = projects.filter(p => p.start === last.year).map(p =>
+    last.rankings.find(entry => entry.id === p.id)).filter(Boolean);
   const previous = state.reports.at(-2);
   const delta = previous && last ? previous.rank - last.rank : 0;
   const rankChange = !previous ? '첫 평가' : delta === 0 ? '전년과 동일' : Math.abs(delta) + '계단 ' + (delta > 0 ? '상승' : '하락');
@@ -792,9 +830,15 @@ function rankingsPage() {
         ['취업', last.graduates ? last.scores.employment + '점' : '졸업생 없음']]) +
       '<div class="panel-heading"><h2>' + last.year + '년차 종합 ' + last.rank + '위</h2><p>' + rankChange +
       (last.researchAverage == null ? '' : ' · 최근 최대 5년 평균 논문 ' + decimal.format(last.researchAverage) + '건') + '</p></div>') +
-    table(['#순위', '대학', '#종합 점수'], game.rankingRows(state).map((entry) =>
-      row([number(entry.rank + '위'), html(entry.name),
-        number(entry.id === 'player' && !last ? '평가 전' : decimal.format(entry.score) + '점')], entry.id === 'player')));
+    newInvestments.map(entry => '<p class="notice">' + html(entry.name) +
+      '의 장기 투자가 결실을 맺기 시작했습니다. 올해 종합 ' + entry.rank + '위입니다.</p>').join('') +
+    table(['#순위', '대학', '#종합 점수'], game.rankingRows(state).map(entry => {
+      const project = projects.find(p => p.id === entry.id);
+      const detail = project ? '<small>투자 성공 · ' + html(project.start) + '년차 투자 전 ' +
+        html(project.from) + '위 → 현재 ' + entry.rank + '위</small>' : '';
+      return row([number(entry.rank + '위'), html(entry.name) + detail,
+        number(entry.id === 'player' && !last ? '평가 전' : decimal.format(entry.score) + '점')], entry.id === 'player');
+    }));
 }
 
 const pages = { colleges: collegesPage, finance: financePage, admissions: admissionsPage,
@@ -1140,10 +1184,12 @@ function handleAction(action, id) {
       choosing.clear();
       save();
       break;
+    case 'inbox': openInbox(); return;
     case 'new-game': newGameDialog(); return;
     case 'restore-game':
       if (!previousGame) return;
       state = previousGame;
+      lastNews = state.news[0];
       elapsed = 0;
       resetCampusView(1);
       previousGame = null;
@@ -1257,7 +1303,6 @@ function handleAction(action, id) {
       zoom = 1;
       pan = { x: 0, y: 0 };
       save();
-      toast('부지 ' + selection.length + '곳을 매입했습니다.');
       break;
     }
     case 'cancel-expansion': expansion = null; break;
@@ -1413,12 +1458,10 @@ function advanceGameClock(now) {
   const days = Math.floor(elapsed / gameDayMs);
   if (!days) return;
   elapsed %= gameDayMs;
-  const news = state.news[0];
   game.advanceDays(state, days);
   save();
   render();
   if (state.reviewPending) reviewDialog();
-  else if (state.news[0] && state.news[0] !== news) toast(state.news[0].title);
 }
 
 new ResizeObserver(drawMap).observe(canvas);

@@ -40,6 +40,7 @@ export function createGame(ids, seed = Date.now(), mainPosition, difficulty = 'h
     version: 2, difficulty, day: 0, campaignYear: 0, rng: (seed >>> 0) || 1, cash: DIFFICULTIES[difficulty].cash,
     debt: 0, tuition: TUITION.defaultAmount, nextBuilding: 1, parcels: [], colleges: ids.map(newCollege), buildings: [],
     current: newLedger(), admissions: [], reports: [], researchTerms: [], ventures: {}, ventureResults: {},
+    rivalRng: ((seed >>> 0) ^ 0x7e2d14a3) >>> 0,
     news: [], reviewPending: false, campaignReviewed: false,
   };
   addMainBuilding(state, mainPosition);
@@ -79,7 +80,7 @@ export function readSave(value) {
       !Array.isArray(state.news) || !state.current || !Number.isInteger(state.nextBuilding)) return null;
     for (const report of state.reports) {
       if (report.rankings?.length === UNIVERSITY_COUNT) continue;
-      report.rankings = universityRankings(report.score, report.year);
+      report.rankings = universityRankings(report.score, report.year, rules(state), report.investments);
       report.rank = report.rankings.find((entry) => entry.id === 'player').rank;
       const notice = state.news.find((entry) => entry.kind === 'report' && entry.title === report.year + '년차 대학평가');
       if (notice) notice.detail = '종합 ' + report.rank + '위 · 연례 결산을 확인해 주세요.';
@@ -158,8 +159,12 @@ function nextRandom(state, field = 'rng') {
 }
 
 function notify(state, kind, title, detail) {
-  state.news.unshift({ kind, title, detail, day: state.day });
+  state.news.unshift({ kind, title, detail, day: state.day, unread: true });
   if (state.news.length > 30) state.news.pop();
+}
+
+export function markNewsRead(state) {
+  for (const message of state.news) message.unread = false;
 }
 
 function finished(state, type) {
@@ -1221,14 +1226,37 @@ function graduate(state) {
   }
 }
 
-function universityRankings(score, year, offset = 0) {
+// Only annual settlement draws randomness. Reading a ranking never changes future events.
+function rivalInvestments(state) {
+  const last = state.reports.at(-1);
+  const active = (last?.investments ?? []).filter(project => state.campaignYear < project.end);
+  if (!last || nextRandom(state, 'rivalRng') >= rules(state).investmentChance) return active;
+  const candidates = last.rankings.filter(entry => entry.rank > 25 && entry.id !== 'player' &&
+    !active.some(project => project.id === entry.id));
+  if (!candidates.length) return active;
+  const winner = candidates[Math.floor(nextRandom(state, 'rivalRng') * candidates.length)];
+  const start = state.campaignYear;
+  const peak = start + Math.ceil(10 / rules(state).growth) - 1;
+  active.push({ id: winner.id, from: winner.rank, start, peak, end: peak + 20,
+    target: round(92 + nextRandom(state, 'rivalRng') * 5) });
+  return active;
+}
+
+function universityRankings(score, year, level, investments = []) {
   return [
     { id: 'player', name: '우리 대학', score },
     ...RIVALS.map(([name, base], i) => {
-      const progress = 1 - Math.exp(-year / (31 + i % 5 * 7));
+      const id = 'rival-' + i;
+      const progress = 1 - Math.exp(-year * level.growth / (31 + i % 5 * 7));
       const gain = Math.min(16, (99.1 - base) * .90) * progress;
       const investmentCycle = Math.sin(year * .31 + i * 1.7) * (i < 4 ? .75 : 1.6);
-      return { id: 'rival-' + i, name, score: round(limit(base + gain + investmentCycle + offset, 0, 99.8)) };
+      const normal = base + gain + investmentCycle;
+      const project = investments.find(item => item.id === id);
+      // Build up gradually, hold the gain for five years, then let it decay over fifteen.
+      const weight = project ? Math.min(1, (year - project.start + 1) / (project.peak - project.start + 1),
+        (project.end - year) / 15) : 0;
+      const boost = project ? Math.max(0, project.target - normal) * weight : 0;
+      return { id, name, score: round(limit(normal + boost + level.rival, 0, 99.8)) };
     }),
   ].sort((a, b) => b.score - a.score).map((entry, index) => ({ ...entry, rank: index + 1 }));
 }
@@ -1238,7 +1266,7 @@ export function currentRank(state) {
 }
 
 export function rankingRows(state) {
-  const rankings = state.reports.at(-1)?.rankings ?? universityRankings(0, 0, rules(state).rival);
+  const rankings = state.reports.at(-1)?.rankings ?? universityRankings(0, 0, rules(state));
   return rankings.filter((entry) => entry.rank <= 9 || entry.id === 'player');
 }
 
@@ -1289,10 +1317,11 @@ function annualReview(state) {
     employment: graduates ? Math.min(99, Math.round(employed / graduates * 100)) : 0,
   };
   const score = round(sum(Object.values(scores)) / 3);
-  const rankings = universityRankings(score, state.campaignYear, rules(state).rival);
+  const investments = rivalInvestments(state);
+  const rankings = universityRankings(score, state.campaignYear, rules(state), investments);
   const rank = rankings.find((entry) => entry.id === 'player').rank;
   const balance = round(state.current.revenue - state.current.spending);
-  state.reports.push({ year: state.campaignYear, scores, score, rank, rankings, graduates, employed, withdrawals, publications, researchAverage,
+  state.reports.push({ year: state.campaignYear, scores, score, rank, rankings, investments, graduates, employed, withdrawals, publications, researchAverage,
     achievement: graduates ? round(sum(state.colleges.map((college) => college.graduateAchievement * college.graduated)) /
       graduates) : null,
     balance, cash: state.cash, debt: state.debt, accounts: { ...state.current },

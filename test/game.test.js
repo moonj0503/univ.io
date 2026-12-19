@@ -338,6 +338,27 @@ test('founding choices and construction include the medical college and its teac
   assert.equal(state.news[0].title, '정보관 준공');
 });
 
+test('inbox keeps simultaneous notices, persists read status and retains the latest 30', () => {
+  const state = newGame();
+  const first = build(state, 'hall', 0, 0);
+  build(state, 'hall', 3, 0);
+  game.advanceDays(state, first.completeDay);
+  assert.equal(state.news.length, 2);
+  assert.ok(state.news.every(message => message.unread));
+  const restored = game.readSave(JSON.stringify(state));
+  assert.deepEqual(restored.news, state.news);
+  game.markNewsRead(restored);
+  const read = game.readSave(JSON.stringify(restored));
+  assert.equal(read.news.length, 2);
+  assert.ok(read.news.every(message => !message.unread));
+  game.advanceDays(read, 366 - read.day);
+  assert.equal(read.news.filter(message => message.unread).length, 1);
+  assert.equal(read.news[0].kind, 'admission');
+  game.advanceDays(read, 365 * 20);
+  assert.equal(read.news.length, 30);
+  assert.ok(read.news.every((message, i) => !i || message.day <= read.news[i - 1].day));
+});
+
 test('existing campus saves keep their construction data under the new names', () => {
   const state = game.createGame(['social', 'science', 'health'], 9876);
   build(state, 'hall', 2, 2);

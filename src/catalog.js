@@ -78,11 +78,11 @@ export const VENTURES = {
 
 export const DIFFICULTIES = {
   easy: { name: '쉬움', cash: 15000, build: .8, upkeep: .8, staff: .85, research: 1.2, program: 1.2,
-    revenue: 1.2, applicants: 1.2, interest: .03, rival: -3 },
+    revenue: 1.2, applicants: 1.2, interest: .03, rival: -3, growth: .65, investmentChance: .08 },
   hard: { name: '어려움', cash: SETTINGS.cash, build: 1, upkeep: 1, staff: 1, research: 1, program: 1,
-    revenue: 1, applicants: 1, interest: SETTINGS.annualInterest, rival: 0 },
+    revenue: 1, applicants: 1, interest: SETTINGS.annualInterest, rival: 0, growth: 1, investmentChance: .12 },
   impossible: { name: '불가능', cash: 7000, build: 1.15, upkeep: 1.2, staff: 1.15, research: .9, program: .9,
-    revenue: .85, applicants: .85, interest: .09, rival: .5 },
+    revenue: .85, applicants: .85, interest: .09, rival: .5, growth: 1.35, investmentChance: .16 },
 };
 
 export const TRACKS = {

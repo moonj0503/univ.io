@@ -32,10 +32,10 @@ test('students take a paved detour and cross a road only at an intersection with
   const barrier = [0, 1, 2, 4].map((y) => ({ x: 3, y, road: true }));
   paved[3].road = true;
   const walks = campusWalks(grid, () => true, buildings, 10, [...paved, ...barrier]);
-  assert.ok(walks.every((route) => route.some(({ x, y }) => x === 3 && y === 3)));
+  assert.ok(walks.every(({ cells }) => cells.some(({ x, y }) => x === 3 && y === 3)));
   paved[3].walk = false;
   const separated = campusWalks(grid, () => true, buildings, 10, [...paved, ...barrier]);
-  assert.ok(separated.every((route) => route.every(({ x }) => x !== 3)));
+  assert.ok(separated.every(({ cells }) => cells.every(({ x }) => x !== 3)));
 });
 
 test('vehicle routes stay on connected streets and enter only finished lots with a connected driveway', () => {
@@ -57,7 +57,7 @@ test('walks connect completed facilities by owned open cells without crossing wa
   const buildings = [main, hall, lake];
   const walks = campusWalks(grid, owns, buildings, 10);
   assert.equal(walks.length, 2);
-  for (const walk of walks) {
+  for (const { cells: walk } of walks) {
     assert.deepEqual([walk[0], walk.at(-1)], walk[0].x < 3
       ? [{ x: 1, y: 2 }, { x: 7, y: 2 }] : [{ x: 7, y: 2 }, { x: 1, y: 2 }]);
     assert.ok(walk.some(({ x, y }) => x === 3 && y === 4));
@@ -69,13 +69,13 @@ test('walks connect completed facilities by owned open cells without crossing wa
   }
   const beforeOpening = campusWalks(grid, owns, buildings, 0);
   assert.equal(beforeOpening.length, 1);
-  assert.ok(beforeOpening[0].every(({ x, y }) => x < 5 || y >= 2));
+  assert.ok(beforeOpening[0].cells.every(({ x, y }) => x < 5 || y >= 2));
 });
 
 test('one isolated destination gets a short walk, and a fully blocked entrance has no students', () => {
   const open = campusWalks(grid, (x, y) => x < 3 && y < 4, [main], 0);
   assert.equal(open.length, 1);
-  assert.ok(open[0].length > 1 && open[0].length <= 5);
+  assert.ok(open[0].cells.length > 1 && open[0].cells.length <= 5);
   assert.deepEqual(campusWalks(grid, (x, y) => x < 2 && y < 2, [main], 0), []);
 });
 
@@ -88,7 +88,7 @@ test('enrollment determines the total crowd and empty campuses receive no studen
 });
 
 test('a student advances continuously and reverses at the destination using elapsed animation time', () => {
-  const route = [[{ x: 1, y: 2 }, { x: 2, y: 2 }]];
+  const route = [{ length: 1, segments: [{ a: { x: 1.5, y: 2.5 }, b: { x: 2.5, y: 2.5 }, size: 1, start: 0 }] }];
   const start = studentPositions(route, 1, 0)[0];
   const later = studentPositions(route, 1, 500)[0];
   const back = studentPositions(route, 1, 1600)[0];
@@ -96,4 +96,39 @@ test('a student advances continuously and reverses at the destination using elap
   assert.ok(later.x > start.x && later.x < 2.5);
   assert.ok(back.x < 2.5 && back.direction < 0);
   assert.deepEqual(studentPositions(route, 1, 500)[0], later);
+});
+
+test('students fade before the facade, stay hidden inside and leave through the same door', () => {
+  const [route] = campusWalks(grid, () => true, [main, hall], 10);
+  const at = ms => studentPositions([route], 1, ms)[0];
+  const last = route.segments.at(-1);
+  const arrival = (last.start - route.segments[2].start) / .0008;
+  const inside = arrival + last.size / .0008;
+  const facade = arrival - route.endDoor.recess / .0008;
+  const entering = at(facade - 100);
+  assert.equal(entering.x, 6.5);
+  assert.ok(entering.y > route.endDoor.y);
+  assert.ok(entering.opacity > 0 && entering.opacity < 1);
+  assert.equal(at(facade - 200).opacity, 1);
+  assert.equal(at(facade), undefined);
+  assert.equal(at(arrival), undefined);
+  assert.equal(at(inside + 800), undefined);
+  const leaving = at(inside + 1600 + (inside - facade) + 100);
+  assert.equal(leaving.x, entering.x);
+  assert.ok(Math.abs(leaving.y - entering.y) < 1e-6);
+  assert.equal(leaving.direction, -entering.direction);
+});
+
+test('linked halls share a door and a blocked front can be reached from the side', () => {
+  const halls = [hall, { ...hall, id: 4, x: 2 }];
+  const [route] = campusWalks(grid, () => true, halls, 10);
+  assert.equal(route.startDoor.x, 5);
+  assert.equal(route.endDoor, undefined);
+  const [edge] = campusWalks(grid, () => true, [{ ...main, y: 3 }], 0);
+  assert.ok(edge.startDoor.y < 5);
+  assert.ok(edge.segments.every(({ a, b }) => a.y <= 5 && b.y <= 5));
+  assert.ok(edge.cells.every(({ x, y }) => x >= 2 || y < 3));
+  const [brick] = campusWalks(grid, () => true, [{ ...main, exterior: 'brick' }], 0);
+  assert.equal(brick.startDoor.recess, 0);
+  assert.notEqual(brick.startDoor.x, 1);
 });

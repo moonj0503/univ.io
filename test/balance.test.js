@@ -14,7 +14,7 @@ function simulate(difficulty, strategy) {
   let low = state.cash;
   for (let step = 0; !state.reviewPending && step < 220; step++) {
     if (state.campaignYear >= 5) {
-      const [research, support, program] = { balanced: [5,5,20], research: [30,0,0], career: [0,0,30], none: [0,0,0] }[strategy];
+      const [research, support, program] = { balanced: [5,5,27], research: [37,0,0], career: [0,0,37], none: [0,0,0] }[strategy];
       for (const id of ids) assert.ok(game.editCollege(state, id, {research, support, program}).ok);
     }
     for (const [type,x,y] of sites) {
@@ -57,6 +57,36 @@ for (const difficulty of ['impossible','hard','easy']) {
 const mixed = ['business', 'science', 'education'];
 const fresh = difficulty => game.createGame(mixed, 327, undefined, difficulty);
 const reload = state => game.readSave(JSON.stringify(state));
+
+test('rival growth changes independently of the initial difficulty offset', () => {
+  const changes = ['easy', 'hard', 'impossible'].map(difficulty => {
+    const s = fresh(difficulty);
+    const initial = game.rankingRows(s).find(r => r.id === 'rival-4').score;
+    game.advanceDays(s, 365 * 21);
+    return s.reports.at(-1).rankings.find(r => r.id === 'rival-4').score - initial;
+  });
+  assert.ok(changes[0] < changes[1] && changes[1] < changes[2]);
+});
+
+test('a lower-ranked school can climb to the top nine and keeps its trajectory after reload', () => {
+  const s = game.createGame(ids, 9876);
+  while (!s.reviewPending && !s.reports.at(-1)?.investments.length) game.advanceDays(s, 365);
+  const report = s.reports.at(-1);
+  const [project] = report.investments;
+  assert.ok(project.from > 25);
+  assert.equal(s.reports.at(-2).rankings.find(r => r.id === project.id).rank, project.from);
+  assert.ok(report.rankings.find(r => r.id === project.id).rank > 9);
+  const restored = reload(s);
+  game.rankingRows(restored);
+  game.advanceDays(s, 365 * 32);
+  game.advanceDays(restored, 365 * 32);
+  assert.deepEqual(restored.reports, s.reports);
+  assert.equal(restored.rivalRng, s.rivalRng);
+  const peak = s.reports[project.peak - 1].rankings.find(r => r.id === project.id);
+  assert.ok(peak.rank <= 9);
+  assert.equal(peak.score, project.target);
+  assert.ok(!s.reports[project.end - 1].investments.some(p => p.start === project.start));
+});
 
 test('difficulty controls costs, productivity and revenue and cannot change after opening', () => {
   const easy = fresh('easy'), hard = fresh('hard'), extreme = fresh('impossible');

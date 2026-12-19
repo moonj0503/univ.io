@@ -18,8 +18,9 @@ export function campusSunsetLevel(dayProgress, enabled) {
   return lightIntensity(Math.min((phase - 27) / 16, (66 - phase) / 23));
 }
 
-const destinations = new Set(['main', 'hall', 'library', 'dorm', 'welfare', 'union', 'plaza', 'shuttleStop']);
+const destinations = new Set(['main', 'hall', 'administration', 'library', 'dorm', 'welfare', 'union', 'plaza', 'shuttleStop', 'hospital', 'partnershipCenter']);
 const walkSpeed = .8 / 1000;
+const studentScale = .75;
 const cellKey = ({ x, y }) => x + ',' + y;
 const adjacentCells = (x, y) => [{ x: x + 1, y }, { x: x - 1, y }, { x, y: y + 1 }, { x, y: y - 1 }];
 
@@ -63,6 +64,53 @@ function entrance(building, spec, isOpen) {
   return candidates.find((cell) => isOpen(cell.x, cell.y));
 }
 
+// Follow the plot perimeter to an open tile, even if the front of the building
+// faces the map edge or an obstruction. Never cut through a wing of a complex.
+function doorAccess(form, isOpen) {
+  const { entry, group } = form;
+  const y = Math.round(entry.y);
+  const threshold = entry.y - entry.recess;
+  const approach = [{ x: entry.x, y: threshold - entry.width / 2 - .16, door: entry },
+    { x: entry.x, y: threshold, door: entry }, { x: entry.x, y }];
+  const front = { x: Math.floor(entry.x), y };
+  if (isOpen(front.x, y)) return { cell: front, approach };
+
+  const tiles = new Set();
+  for (const { x, y, w, h } of plotRectangles(group)) {
+    for (let i = x; i < x + w; i++) {
+      for (let j = y; j < y + h; j++) tiles.add(cellKey({ x: i, y: j }));
+    }
+  }
+  const edges = new Map();
+  for (const tile of tiles) {
+    const [x, y] = tile.split(',').map(Number);
+    for (const outside of adjacentCells(x, y)) {
+      if (tiles.has(cellKey(outside))) continue;
+      const a = { x: Math.max(x, outside.x), y: Math.max(y, outside.y) };
+      const b = { x: a.x + Number(y !== outside.y), y: a.y + Number(x !== outside.x) };
+      for (const [from, to] of [[a, b], [b, a]]) {
+        const key = cellKey(from);
+        if (!edges.has(key)) edges.set(key, []);
+        edges.get(key).push({ to, outside });
+      }
+    }
+  }
+  const queue = [{ x: front.x + 1, y }, { x: front.x, y }]
+    .sort((a, b) => Math.abs(a.x - entry.x) - Math.abs(b.x - entry.x))
+    .map(point => [point]);
+  const seen = new Set();
+  for (const path of queue) {
+    const key = cellKey(path.at(-1));
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const { to, outside } of edges.get(key) ?? []) {
+      if (isOpen(outside.x, outside.y)) return { cell: outside, approach: approach.concat(path) };
+      if (!seen.has(cellKey(to))) queue.push([...path, to]);
+    }
+  }
+  return null;
+}
+
 export function campusWalks({ width, height }, owns, buildings, day, paving = []) {
   const blocked = new Set();
   const key = (x, y) => y * width + x;
@@ -84,20 +132,26 @@ export function campusWalks({ width, height }, owns, buildings, day, paving = []
     const { x, y } = coordinates(cell);
     return adjacentCells(x, y).filter((next) => isOpen(next.x, next.y)).map((next) => key(next.x, next.y));
   };
-  const entrances = buildings.flatMap((building) => {
+  const entrances = buildingForms(buildings, day).flatMap(form => {
+    const { building } = form;
     const spec = buildingSpec(building);
     if (building.completeDay > day || (!destinations.has(building.type) && !spec.college)) return [];
-    const cell = entrance(building, spec, isOpen);
-    return cell ? [key(cell.x, cell.y)] : [];
+    const access = form.entry ? doorAccess(form, isOpen) : { cell: entrance(building, spec, isOpen), approach: [] };
+    return access?.cell ? [{ cell: key(access.cell.x, access.cell.y), approach: access.approach }] : [];
   });
   const walks = [];
-  for (const [index, start] of entrances.entries()) {
+  for (const [index, origin] of entrances.entries()) {
+    const start = origin.cell;
     const { previous, visited } = exploreCells(start, neighbors, (cell) => surface.get(cell)?.walk ? 1 : 2);
     const nearby = visited.findLast(({ steps }) => steps <= 4).cell;
     const otherEntrances = [...entrances.slice(index + 1), ...entrances.slice(0, index)];
-    const end = otherEntrances.find((cell) => cell !== start && previous.has(cell)) ?? nearby;
-    if (end === start) continue;
-    walks.push(traceCells(previous, end).map(coordinates));
+    const destination = otherEntrances.find(({ cell }) => previous.has(cell));
+    const end = destination?.cell ?? nearby;
+    if (end === start && !origin.approach.length && !destination?.approach.length) continue;
+    const cells = traceCells(previous, end).map(coordinates);
+    const points = [...origin.approach, ...cells.map(({ x, y }) => ({ x: x + .5, y: y + .5 })),
+      ...(destination?.approach ?? []).slice().reverse()];
+    walks.push(studentRoute(cells, points));
   }
   return walks;
 }
@@ -215,21 +269,48 @@ export function studentDistribution(enrollment, campusWeights) {
   return allocation;
 }
 
+function studentRoute(cells, points) {
+  let length = 0;
+  const segments = [];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    const size = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!size) continue;
+    segments.push({ a, b, size, start: length });
+    length += size;
+  }
+  // At time zero the first walker is outside, including on a paused campus.
+  const initial = points[0].door ? (Math.round(points[0].door.y) - points[0].y) / walkSpeed : 0;
+  return { cells, segments, length, initial, startDoor: points[0].door, endDoor: points.at(-1).door };
+}
+
 export function studentPositions(walks, count, elapsed) {
   if (!walks.length) return [];
-  return Array.from({ length: count }, (_, id) => {
-    const walk = walks[id % walks.length];
-    const length = walk.length - 1;
-    const distance = (elapsed * walkSpeed + id * .618 * length) % (length * 2);
-    const forward = distance < length;
-    const progress = forward ? distance : length * 2 - distance;
-    const segment = Math.min(length - 1, Math.floor(progress));
-    const fraction = progress - segment;
-    const a = walk[segment], b = walk[segment + 1];
+  const visible = [];
+  for (let id = 0; id < count; id++) {
+    const { segments, length, initial = 0, startDoor, endDoor } = walks[id % walks.length];
+    if (!length) continue;
+    const travel = length / walkSpeed;
+    const stay = 1600 + id % 5 * 300;
+    const back = travel + (endDoor ? stay : 0);
+    const cycle = back + travel + (startDoor ? stay : 0);
+    const phase = (elapsed + initial + id * .618 * cycle) % cycle;
+    const forward = phase < travel;
+    if (!forward && (phase < back || phase >= back + travel)) continue;
+    const progress = forward ? phase * walkSpeed : length - (phase - back) * walkSpeed;
+    const { a, b, size, start } = segments.findLast(s => s.start <= Math.max(0, progress));
+    const fraction = (progress - start) / size;
     const dx = b.x - a.x, dy = b.y - a.y;
-    return { id, x: a.x + .5 + dx * fraction, y: a.y + .5 + dy * fraction,
-      direction: (dx - dy) * (forward ? 1 : -1), stride: (elapsed / 110 + id) % (Math.PI * 2) };
-  });
+    const door = a.door ?? b.door;
+    const x = a.x + dx * fraction, y = a.y + dy * fraction;
+    // Hide at the facade, even when the actual doorway is recessed.
+    const gap = door ? y - door.y : Infinity;
+    if (gap <= .03) continue;
+    const opacity = Math.min(1, (gap - .03) / .1);
+    visible.push({ id, x, y, door, opacity,
+      direction: Math.sign(dx - dy) * (forward ? 1 : -1), stride: (elapsed / 110 + id) % (Math.PI * 2) });
+  }
+  return visible;
 }
 
 const TILE_WIDTH = 72;
@@ -359,8 +440,15 @@ function buildingForm(group, day) {
   const exterior = buildingExteriorSummary(group).exterior;
   const plots = plotRectangles(group);
   const plan = floorPlan(outlineRectangles(group));
+  const variant = facadeVariant(building, exterior);
+  const frontWall = plan.walls.filter(({ side }) => side === 'front')
+    .reduce((best, wall) => wall.end - wall.start > best.end - best.start ? wall : best);
+  const offset = exterior === 'brick' ? [.495, .775, .265][variant.roof] : .5;
+  const entry = { x: frontWall.start + (frontWall.end - frontWall.start) * offset, y: frontWall.at,
+    id: building.id, recess: exterior === 'concrete' ? .18 : 0,
+    width: (building.type === 'hall' ? .65 : building.type === 'main' ? .54 : .40) + variant.entrance * .065 };
   const primary = plan.roofs.reduce((largest, roof) => roof.w * roof.h > largest.w * largest.h ? roof : largest);
-  return { group, building, exterior, plan, primary, depth, height: Math.max(...group.map(wallHeight)),
+  return { group, building, exterior, plan, primary, depth, entry, frontWall, variant, height: Math.max(...group.map(wallHeight)),
     right: Math.max(...plots.map(({ x, w }) => x + w)), front: Math.max(...plots.map(({ y, h }) => y + h)) };
 }
 
@@ -627,17 +715,11 @@ export function makeCampus(canvas, terrainCanvas = null) {
   function buildingFaces(form, night = 0, fine = false) {
     const { group, building, plan, primary, height, exterior: style } = form;
     const { walls: colors, roof } = EXTERIORS[style];
-    const variant = facadeVariant(building, style);
+    const { entry, frontWall, variant } = form;
     const facade = { style, type: building.type, variant, trim: colors[2], fine };
     const faces = [];
     const surface = (points, fill, stroke, thickness) => faces.push({ points, fill, stroke, thickness, solid: true });
     const detail = (points, fill, stroke, thickness) => faces.push({ points, fill, stroke, thickness, solid: false });
-    const frontWall = plan.walls.filter(({ side }) => side === 'front')
-      .reduce((best, wall) => !best || wall.end - wall.start > best.end - best.start ? wall : best, null);
-    const frontSpan = frontWall.end - frontWall.start;
-    const entryOffset = style === 'brick' ? [.495, .775, .265][variant.roof] : .5;
-    const entry = { x: frontWall.start + frontSpan * entryOffset, y: frontWall.at,
-      width: (building.type === 'hall' ? .65 : building.type === 'main' ? .54 : .40) + variant.entrance * .065 };
     const flat = (level, z, color) => {
       for (const { x, y, w, h } of level.roofs) surface(quad(x, y, w, h, z), color);
     };
@@ -748,7 +830,7 @@ export function makeCampus(canvas, terrainCanvas = null) {
       detail(quad(x + w * .26, y + h * .22, w * .13, h * .14, height), '#a1a59f');
       if (fine) detail(quad(x + w * .18, y + h * .33, w * .61, .02, height), '#c1c4bb8a');
     }
-    const recess = style === 'concrete' ? .18 : 0;
+    const { recess } = entry;
     const entryDepth = (group.length === 1 ? .26 : .13) + recess;
     buildingEntrance(detail, building, entry.x, entry.y - recess, entry.width, Math.min(.28, entryDepth), facade);
     return faces;
@@ -955,11 +1037,17 @@ export function makeCampus(canvas, terrainCanvas = null) {
   }
 
   function drawStudent(student) {
-    const { x, y, id, direction, stride } = student;
+    const { x, y, id, direction, stride, door, opacity = 1 } = student;
     const shirts = ['#275774', '#9b423e', '#735774', '#d5a348', '#41624c', '#e0e8db'];
     const skin = ['#e4b98a', '#9a6547', '#c48a64'];
     const step = Math.sin(stride) * 2;
     const foot = project(x, y);
+    context.save();
+    context.globalAlpha = opacity;
+    const rise = door ? 4 * Math.max(0, 1 - (y - door.y) / .26) : 0;
+    context.translate(foot.x, foot.y - rise);
+    context.scale(studentScale, studentScale);
+    context.translate(-foot.x, -foot.y);
     spot(x, y, 0, 4.7, '#31392159', .42);
     context.beginPath();
     context.moveTo(foot.x - 2 - step, foot.y);
@@ -978,6 +1066,7 @@ export function makeCampus(canvas, terrainCanvas = null) {
     context.stroke();
     spot(x, y, 14.3, 2.7, skin[id % skin.length], 1.04);
     spot(x, y, 16.1, 2.35, '#45362e', .65);
+    context.restore();
   }
 
   function drawVehicle({ x, y, dx, dy, shuttle, intercampus }) {
@@ -1089,8 +1178,8 @@ export function makeCampus(canvas, terrainCanvas = null) {
           const solids = faces.filter(({ solid }) => solid)
             .map(({ points }) => points.map(([x, y, z]) => project(x, y, z)));
           traffic = traffic.filter((traveler) => {
-            if (traveler.x >= right || traveler.y >= front) return true;
-            const top = traveler.height ?? (traveler.draw === drawStudent ? 16 : 7);
+            if (traveler.door?.id === building.id || traveler.x >= right || traveler.y >= front) return true;
+            const top = traveler.height ?? (traveler.draw === drawStudent ? 16 * studentScale : 7);
             const silhouette = [0, top / 2, top].map((z) => project(traveler.x, traveler.y, z));
             if (!silhouette.some((point) => solids.some((face) => containsPoint(face, point)))) return true;
             traveler.draw(traveler);

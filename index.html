@@ -37,6 +37,15 @@
       <button data-tab="rankings">대학평가</button>
     </div>
     <div class="session-actions">
+      <button type="button" data-action="inbox" class="text-button" id="inbox" aria-haspopup="dialog" hidden>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/>
+        </svg>
+        수신함<span id="unread" hidden></span>
+      </button>
+      <div class="news-alert" role="status" aria-live="polite">
+        <button type="button" data-action="inbox" id="news-alert" hidden></button>
+      </div>
       <button type="button" data-action="new-game" data-id="" class="text-button" id="new-game">새 게임 시작</button>
     </div>
   </nav>
