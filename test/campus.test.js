@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { landscapePlan } from '../src/landscape.js';
 import * as campus from '../src/campus.js';
 const { makeCampus, zoomPan } = campus;
 import { EXTERIORS } from '../src/catalog.js';
@@ -231,4 +232,28 @@ test('students behind a building are painted before its walls and students in fr
   const red = faces.findIndex(({ color }) => color === '#9b423e');
   assert.ok(blue >= 0 && blue < wall);
   assert.ok(red > wall);
+});
+
+test('joined landscapes share a continuous surface, perimeter and selection on both plots', () => {
+  const { map, rect } = recordCampus();
+  for (const type of ['lake', 'garden', 'plaza']) {
+    const width = type === 'garden' ? 2 : 3;
+    const first = { id: 1, type, x: 1, y: 2, completeDay: 0 };
+    const second = { ...first, id: 2, x: 1 + width };
+    const state = { day: 1, buildings: [first, second] };
+    const { edges, surfaces, features } = landscapePlan(state.buildings);
+    assert.equal(edges.length, 4 * width + 4);
+    assert.ok(!edges.some(edge => edge.dx && edge.x === second.x));
+    const material = { garden: 'path', lake: 'water', plaza: 'stone' }[type];
+    for (const offset of [-.01, .01]) {
+      assert.ok(surfaces.some(s => s.kind === material && Math.abs(s.x - second.x - offset) < s.w / 2 &&
+        Math.abs(s.y - 2.5) < s.h / 2));
+    }
+    if (type === 'plaza') assert.equal(features.filter(f => f.kind === 'fountain').length, 1);
+    map.draw(state);
+    for (const member of state.buildings) {
+      const point = map.parcelCenter(member, 2);
+      assert.equal(map.structureAt(state, point.x + rect.left, point.y + rect.top)?.type, type);
+    }
+  }
 });

@@ -486,7 +486,9 @@ test('legacy land remains owned and rejected purchases leave the state intact', 
   assert.equal(game.expandCampus(legacy, [available]).ok, true);
   assert.equal(game.expandCampus(legacy, [available]).ok, false);
   legacy.expansionLevel = 6;
-  assert.equal(game.availableParcels(legacy).length, 0);
+  assert.ok(game.ownsCampusCell(legacy, 23, 19));
+  assert.ok(game.availableParcels(legacy).some(p => p.x < 0));
+  assert.ok(game.availableParcels(legacy).every(p => p.x < 0 || p.y < 0));
 });
 
 test('upgrading a finished building preserves its original benefits until work is complete', () => {
@@ -565,6 +567,24 @@ test('a completed library improves both semester research and measured student a
   assert.equal(restored.researchTerms.length, 1);
   game.advanceDays(restored, 4);
   assert.equal(restored.researchTerms.length, 1);
+});
+
+test('maintenance forecast matches the first available repair and resets after service', () => {
+  const state = newGame();
+  const main = game.mainBuilding(state);
+  const forecast = game.maintenanceInfo(state, main);
+  assert.equal(forecast.daysUntilWear, 8 * 365 + 92);
+  state.day = forecast.daysUntilWear - 1;
+  assert.equal(game.nextMaintenance(state, main), null);
+  state.day++;
+  assert.deepEqual(game.nextMaintenance(state, main), forecast.quote);
+  assert.ok(game.startMaintenance(state, main.id).ok);
+  assert.equal(main.maintenance.cost, forecast.quote.cost);
+  game.advanceDays(state, forecast.quote.duration);
+  const repaired = game.maintenanceInfo(state, main);
+  assert.equal(repaired.condition, 100);
+  assert.equal(repaired.daysUntilWear, forecast.daysUntilWear);
+  assert.equal(repaired.ageDays, state.day);
 });
 
 test('capacity declines with age and paid maintenance restores it once after completion', () => {
@@ -1109,4 +1129,106 @@ test('a strong rank alone does not meet the new campaign criteria', () => {
   reports[0].rank = 3;
   reports.at(-2).balance = 0;
   assert.equal(game.campaignAssessment(reports).passed, false);
+});
+
+test('rotation affects placement, occupancy, links and saved orientation', () => {
+  const state = game.createGame(colleges, 1, { x: 0, y: 0, rotation: 2 });
+  const before = structuredClone(state);
+  assert.equal(game.startBuilding(state, 'hall', 10, 3).ok, false);
+  assert.equal(game.startBuilding(state, 'hall', 3, 3, 1, 4).ok, false);
+  assert.deepEqual(state, before);
+  const { building } = game.startBuilding(state, 'hall', 10, 3, 1, 1);
+  assert.equal(game.buildingAt(state, 11, 5), building);
+  assert.equal(game.assessPlacement(state, 'dorm', 9, 5).ok, false);
+  const other = game.startBuilding(state, 'hall', 7, 5).building;
+  const restored = game.readSave(JSON.stringify(state));
+  assert.equal(game.mainBuilding(restored).rotation, 2);
+  assert.equal(game.buildingAt(restored, 11, 5).rotation, 1);
+  state.day = other.completeDay;
+  assert.equal(game.buildingGroup(state, other.id).length, 2);
+  const capacity = game.campusCapacity(state);
+  assert.ok(game.demolishBuilding(state, building.id).ok);
+  assert.ok(game.campusCapacity(state) < capacity);
+  assert.equal(game.buildingGroup(state, other.id).length, 1);
+});
+
+test('demolition protects main, releases construction land and removes only matching routes', () => {
+  const state = newGame();
+  const before = structuredClone(state);
+  assert.equal(game.demolishBuilding(state, game.mainBuilding(state).id).ok, false);
+  assert.equal(game.demolishBuilding(state, 999).ok, false);
+  assert.deepEqual(state, before);
+  const { building } = game.startBuilding(state, 'shuttleStop', 3, 3, 1, 3);
+  const cash = state.cash;
+  state.shuttleRoutes = [{ first: 50, second: building.id }, { first: 51, second: 52 }];
+  assert.ok(game.demolishBuilding(state, building.id).ok);
+  assert.deepEqual(state.shuttleRoutes, [{ first: 51, second: 52 }]);
+  assert.equal(state.cash, cash);
+  assert.ok(game.startBuilding(state, 'hall', 3, 3).ok);
+});
+
+test('four edges expand without moving buildings, roads or the original plot', () => {
+  const state = newGame();
+  const main = structuredClone(game.mainBuilding(state));
+  const edges = [{ x: -2, y: 0 }, { x: 0, y: -2 }, { x: 12, y: 0 }, { x: 0, y: 8 }];
+  assert.equal(game.availableParcels(state).length, 20);
+  assert.equal(game.expandCampus(state, [{ x: -2, y: -2 }]).ok, false);
+  assert.ok(game.expandCampus(state, edges).ok);
+  assert.deepEqual(game.campusGrid(state), { left: -2, top: -2, width: 16, height: 12 });
+  assert.ok(game.startBuilding(state, 'dorm', -2, 0).ok);
+  assert.ok(game.editPaving(state, game.pavingLine({ x: 0, y: -2 }, { x: 0, y: 0 }), 'walk').ok);
+  const loaded = game.readSave(JSON.stringify(state));
+  assert.deepEqual(game.mainBuilding(loaded), main);
+  assert.equal(game.buildingAt(loaded, -1, 1).type, 'dorm');
+  assert.equal(game.pavingForCampus(loaded, 1).length, 3);
+  assert.equal(game.ownsCampusCell(loaded, -2, -2), false);
+  assert.ok(game.expandCampus(loaded, [{ x: -2, y: -2 }]).ok);
+});
+
+test('only completed main levels extend the purchasing boundary, independently on each campus', () => {
+  const state = newGame();
+  const main = game.mainBuilding(state);
+  for (const level of [1, 2, 3, 4, 5]) {
+    const reach = 2 + 2 * level;
+    assert.equal(game.expansionLimit(state).reach, reach);
+    for (const distance of level === 1 ? [2, 4] : [reach]) {
+      assert.ok(game.expandCampus(state, [{ x: -distance, y: 0 }, { x: 0, y: -distance },
+        { x: 10 + distance, y: 0 }, { x: 0, y: 6 + distance }]).ok);
+    }
+    if (level < 5) assert.ok(game.startUpgrade(state, main.id).ok);
+    const before = structuredClone(state);
+    for (const parcel of [{ x: -reach - 2, y: 0 }, { x: 0, y: -reach - 2 },
+      { x: 12 + reach, y: 0 }, { x: 0, y: 8 + reach }]) {
+      assert.equal(game.expandCampus(state, [parcel]).ok, false);
+    }
+    assert.deepEqual(state, before);
+    if (level < 5) game.advanceDays(state, main.upgrade.completeDay - state.day);
+  }
+  assert.deepEqual(game.campusGrid(state), { left: -12, top: -12, width: 36, height: 32 });
+  assert.ok(game.expandCampus(state, [{ x: -2, y: 0 }], 2).ok);
+  assert.equal(game.ownsCampusCell(state, -4, 0, 2), false);
+});
+
+test('landscapes merge only at completion and split after demolition of a connecting plot', () => {
+  for (const type of ['garden', 'lake', 'plaza']) {
+    const state = newGame();
+    const width = FACILITIES[type].width;
+    const plots = [0, width, width + 2].map((x, i) =>
+      game.startBuilding(state, type, x, i === 1 ? 1 : 0, 1, i === 1 ? 1 : 0).building);
+    const [first, middle, last] = plots;
+    middle.completeDay++;
+    state.day = first.completeDay;
+    assert.equal(game.buildingGroup(state, first.id).length, 1);
+    state.day++;
+    assert.deepEqual(game.buildingGroup(state, last.id), plots);
+    assert.equal(game.groupExteriorQuote(state, last.id, 'glass'), null);
+    const restored = game.readSave(JSON.stringify(state));
+    assert.equal(game.buildingGroup(restored, first.id).length, 3);
+    assert.ok(game.demolishBuilding(restored, middle.id).ok);
+    assert.equal(game.buildingGroup(restored, first.id).length, 1);
+    assert.equal(game.buildingGroup(restored, last.id).length, 1);
+    const corner = { ...first, id: 100, x: width, y: 2 };
+    const other = { ...corner, id: 101, y: 0, type: type === 'lake' ? 'garden' : 'lake' };
+    assert.equal(game.buildingGroups([first, corner, other], state.day).length, 3);
+  }
 });

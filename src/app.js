@@ -1,4 +1,4 @@
-import { DIFFICULTIES, TRACKS, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_GROUPS, LIBRARY_EFFECT, PAVING, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, UNIVERSITY_COUNT, VENTURES } from './catalog.js';
+import { buildingSpec, DIFFICULTIES, TRACKS, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_GROUPS, LIBRARY_EFFECT, PAVING, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, UNIVERSITY_COUNT, VENTURES } from './catalog.js';
 import * as game from './game.js';
 import { campusNightLevel, campusSunsetLevel, campusWalks, intercampusShuttlePosition, makeCampus, shuttleLeg, studentDistribution, studentPositions, vehiclePositions, vehicleRoutes, zoomPan } from './campus.js';
 
@@ -321,7 +321,13 @@ const parcelKey = ({ x, y }) => x + ',' + y;
 
 function expansionPanel() {
   const total = expansion.size * CAMPUS_EXPANSION.cost;
-  return panelHead('캠퍼스 확장', '지도 가장자리의 +를 눌러 매입할 부지를 선택하세요. 여러 부지를 함께 매입할 수 있습니다.') +
+  const limit = game.expansionLimit(state);
+  const available = game.availableParcels(state, activeCampus).length;
+  return panelHead('캠퍼스 확장', '시작 부지에서 동서남북으로 각각 ' + limit.reach + '칸까지 확장할 수 있습니다.') +
+    line('본관 Lv.' + limit.level + ' 매입 범위', gridLabel(limit)) +
+    (limit.next ? line('본관 Lv.' + (limit.level + 1) + '부터', '각 방향 ' + limit.next + '칸') : '') +
+    (!available ? '<p class="notice">현재 범위의 부지를 모두 매입했습니다.' +
+      (limit.next ? ' 본관을 업그레이드하면 더 확장할 수 있습니다.' : '') + '</p>' : '') +
     line('부지 한 곳', '2×2 · ' + money(CAMPUS_EXPANSION.cost)) +
     line('선택한 부지', expansion.size + '곳 · ' + expansion.size * CAMPUS_EXPANSION.size ** 2 + '칸') +
     line('총 매입비', money(total)) + line('보유 현금', money(state.cash)) +
@@ -331,24 +337,28 @@ function expansionPanel() {
 }
 
 function assessSite({ x, y }) {
-  return state ? game.assessPlacement(state, placement.type, x, y, activeCampus) : game.assessMainPlacement(x, y);
+  return state ? game.assessPlacement(state, placement.type, x, y, activeCampus, placement.rotation) : game.assessMainPlacement(x, y, placement.rotation);
 }
 
+const directionName = building => ['남향', '서향', '북향', '동향'][building.rotation ?? 0];
+
 function placementPanel() {
-  const spec = FACILITIES[placement.type];
+  const spec = buildingSpec(placement);
+  const rotate = line('배치 방향', directionName(placement) + ' · ' + gridLabel(spec) + ' ' +
+    btn('↻ 90° 회전 (R)', 'rotate-building'));
   const point = placement.point;
   const result = point ? assessSite(point) : null;
-  const coordinates = point ? (point.x + 1) + '열 ' + (point.y + 1) + '행' : '';
+  const coordinates = point ? tileName(point) : '';
   if (!state) {
     return panelHead('본관 위치를 정하세요', '지도에서 ' + gridLabel(spec) + ' 부지를 선택하세요. 본관은 무료로 완공된 상태에서 시작합니다.', '2단계 · ' + DIFFICULTIES[difficulty].name + ' · ' + money(DIFFICULTIES[difficulty].cash)) +
-      '<p>' + [...choosing].map(id => COLLEGES[id].name).join(' · ') + '</p>' +
+      rotate + '<p>' + [...choosing].map(id => COLLEGES[id].name).join(' · ') + '</p>' +
       '<p class="notice" aria-live="polite">' + (result ? (result.ok ? '선택한 위치 · ' + coordinates : result.message) : '지도에서 원하는 위치를 클릭하세요.') + '</p>' +
       '<div class="panel-actions">' + btn('본관 배치 확정', 'begin', '', 'primary', !result?.ok) +
       '<button type="button" class="secondary back-button" data-action="cancel-build" aria-label="단과대 선택으로 돌아가기">←</button>' +
       (previousGame ? btn('기존 대학으로 돌아가기', 'restore-game') : '') + '</div>';
   }
   return panelHead(spec.name, '지도에서 위치를 고르고 착공을 확정하세요.', '건설 배치') +
-    (placement.type === 'hospital' ? line('건설 부지', gridLabel(spec)) : '') +
+    rotate +
     line('공사비', money(game.constructionCost(placement.type, state))) + line('공사 기간', spec.duration + '일') +
     (placement.type === 'hospital' ? line('월 운영비 범위', operatingCostRange(game.hospitalFinances(state, 1))) :
       line('월 유지비', money(game.upkeep(state, spec.upkeep)))) +
@@ -390,6 +400,29 @@ function pavingPanel() {
     btn('닫기', 'close-paving') + '</div>';
 }
 
+function elapsedTime(days) {
+  const years = Math.floor(days / 365);
+  return years ? years + '년' + (days % 365 ? ' ' + days % 365 + '일' : '') : days + '일';
+}
+
+function maintenanceDetails(building, compact = false) {
+  const { condition, ageDays, daysUntilWear, quote } = game.maintenanceInfo(state, building);
+  const rows = [];
+  if (building.completeDay <= state.day) {
+    rows.push(['건물 상태', rate(condition)], ['준공 후', elapsedTime(ageDays)]);
+  }
+  if (building.maintenance) {
+    const paid = building.maintenance.cost;
+    if (Number.isFinite(paid)) rows.push(['지불한 보수비', money(paid)]);
+  } else {
+    if (daysUntilWear) rows.push(['상태 하락까지', elapsedTime(daysUntilWear)]);
+    rows.push([daysUntilWear ? '상태 99% 보수비' : building.upgrade ? '현재 레벨 보수비' : '보수비',
+      money(quote.cost) + ' · ' + quote.duration + '일']);
+  }
+  return compact ? '<small>' + rows.map(([label, value]) => label + ' ' + value).join(' · ') + '</small>'
+    : rows.map(([label, value]) => line(label, value)).join('');
+}
+
 function buildingPanel(building) {
   const spec = FACILITIES[building.type];
   const college = state.colleges.find((item) => item.id === spec.college);
@@ -414,13 +447,13 @@ function buildingPanel(building) {
   const route = stop && (state.shuttleRoutes ?? []).find(({ first, second }) => [first, second].includes(building.id));
   const other = route && state.buildings.find((item) => item.id === (route.first === building.id ? route.second : route.first));
   return panelHead(spec.name, '', college ? COLLEGES[college.id].name : '대학 공용') +
-    line('시설 종류', FACILITY_GROUPS[spec.group]) +
+    line('시설 종류', FACILITY_GROUPS[spec.group] + ' · ' + directionName(building)) +
     (complete ? line('시설 레벨', 'Lv.' + level + ' / ' + maxLevel) : '') +
     (main ? line('제2캠퍼스', game.campusUnlocked(state, 2) ? '개방됨' : '본관 Lv.' + SECOND_CAMPUS_LEVEL + '에서 개방') :
       complete && !upgrade && level === maxLevel && (spec.upgradable || !['venture', 'transport'].includes(spec.group)) &&
         maxLevel < game.maximumBuildingLevel(state, game.mainBuilding(state))
         ? '<p class="notice">본관 업그레이드를 완료하면 시설 레벨 한도가 오릅니다.</p>' : '') +
-    (complete ? line('건물 상태', rate(game.facilityCondition(building, state.day))) : '') +
+    maintenanceDetails(building) +
     (canChangeExterior ? line('건물 외관', exterior.name) : '') +
     (complete && !upgrade && !maintenance ? line('시설 상태', '운영 중') : line('시설 상태', status) +
       '<div class="progress"><progress aria-label="공사 진행률" max="100" value="' + progress + '"></progress>' + progress + '%</div>' +
@@ -441,12 +474,14 @@ function buildingPanel(building) {
     '<div class="panel-actions building-actions">' + (next ? btn('업그레이드', 'upgrade', building.id, 'primary') : '') +
     (repair ? btn('시설 보수', 'maintain', building.id, 'primary') : '') +
     (canChangeExterior ? btn('외관 변경', 'exterior', building.id) : '') +
+    (!main ? btn('철거', 'demolish', building.id) : '') +
     (stop ? btn('셔틀 노선', 'shuttle-routes', building.id) : '') +
     btn('캠퍼스 현황', 'clear-selection') + '</div>';
 }
 
 function buildingGroupPanel(group) {
   const [first] = group;
+  const landscape = FACILITIES[first.type].group === 'landscape';
   const quote = game.groupUpgradeQuote(state, first.id);
   const { exterior, mixed } = game.buildingExteriorSummary(group);
   const hospital = first.type === 'hospital' ? game.ventureProjection(state, 'hospital') : null;
@@ -454,21 +489,24 @@ function buildingGroupPanel(group) {
     const { id, upgrade, maintenance } = building;
     const work = upgrade ?? maintenance;
     const status = upgrade ? 'Lv.' + upgrade.level + ' 개선 중' : maintenance ? '보수 중' : '운영 중';
-    const actions = btn('이 동 외관 변경', 'exterior-single', id) +
+    const actions = (landscape ? (game.nextUpgrade(state, building) ? btn('업그레이드', 'upgrade', id) : '') :
+      btn('이 동 외관 변경', 'exterior-single', id)) + btn(landscape ? '이 구역 철거' : '이 동 철거', 'demolish', id) +
       (game.nextMaintenance(state, building) ? btn('시설 보수', 'maintain', id) : '');
     return '<li><div><strong>' + tileName(building) + ' · Lv.' + (building.level ?? 1) + '</strong>' +
-      '<small>' + EXTERIORS[building.exterior ?? DEFAULT_EXTERIOR].name + ' · ' + status + (work ? ' · ' + calendar(work.completeDay) + ' 완료 예정' : '') + '</small></div>' +
+      '<small>' + (landscape ? facilityEffect(building, state.day) : EXTERIORS[building.exterior ?? DEFAULT_EXTERIOR].name) + ' · ' + status + (work ? ' · ' + calendar(work.completeDay) + ' 완료 예정' : '') + '</small>' + maintenanceDetails(building, true) + '</div>' +
       (actions ? '<div class="building-member-actions">' + actions + '</div>' : '') + '</li>';
   }).join('');
-  return panelHead(FACILITIES[first.type].name + ' · ' + group.length + '동') +
-    line('건물 외관', mixed ? '동별 외관 유지' : EXTERIORS[exterior].name) +
+  return panelHead(FACILITIES[first.type].name + ' · ' + group.length + (landscape ? '구역' : '동')) +
+    (landscape ? line('학생 선호도 합계', '+' + points(group.reduce((total, item) =>
+      total + game.facilityBenefits(item, state.day).preference, 0))) :
+      line('건물 외관', mixed ? '동별 외관 유지' : EXTERIORS[exterior].name)) +
     (hospital ? line('월 예상 진료 수입', money(hospital.revenue)) + line('월 운영비 범위', operatingCostRange(hospital)) : '') +
     '<ul class="panel-list building-members">' + rows + '</ul>' +
     '<div class="panel-actions building-actions">' +
     btn('일괄 업그레이드', 'upgrade-group', first.id, 'primary', !quote.duration) +
-    btn('전체 외관 변경', 'exterior', first.id) +
+    (landscape ? '' : btn('전체 외관 변경', 'exterior', first.id)) +
     btn('캠퍼스 현황', 'clear-selection') + '</div>' +
-    (!quote.duration ? '<p class="notice">지금 업그레이드할 수 있는 동이 없습니다.</p>' : '');
+    (!quote.duration ? '<p class="notice">지금 업그레이드할 수 있는 시설이 없습니다.</p>' : '');
 }
 
 function updateMarkup(element, markup) {
@@ -497,7 +535,7 @@ function routesForCampus(campus) {
   const buildings = game.campusBuildings(state, campus);
   const paving = game.pavingForCampus(state, campus);
   const key = [!!map?.controls, landRevision(campus), pavingRevision(paving), ...buildings.map((building) =>
-    [building.id, building.type, building.x, building.y, building.exterior, building.footprintHeight,
+    [building.id, building.type, building.x, building.y, building.exterior, building.rotation, building.footprintHeight,
       building.completeDay <= state.day].join(','))].join('|');
   const cached = walkCache.get(campus);
   if (cached?.key === key) return cached;
@@ -561,7 +599,7 @@ function drawMap() {
   if (!map) { if (!loadingMap) loadMap(); return; }
   const point = hover ?? placement?.point;
   const preview = placement && point ? {
-    ...point, type: placement.type, ok: assessSite(point).ok,
+    ...point, type: placement.type, rotation: placement.rotation, ok: assessSite(point).ok,
   } : null;
   const parcels = expansion ? game.availableParcels(state, activeCampus) : [];
   const buildings = game.campusBuildings(state, activeCampus);
@@ -612,7 +650,7 @@ function drawMap() {
     updateMarkup(markers, groups.map((group) => {
       const [building] = group;
       const spec = FACILITIES[building.type];
-      const status = group.length > 1 ? ' · ' + group.length + '동' : building.completeDay > state.day ? ' · 공사 중' :
+      const status = group.length > 1 ? ' · ' + group.length + (spec.group === 'landscape' ? '구역' : '동') : building.completeDay > state.day ? ' · 공사 중' :
         building.maintenance ? ' · 보수 중' : building.upgrade ? ' · 개선 중' :
           game.facilityCondition(building, state.day) <= 80 ? ' · 보수 필요' :
           (building.level ?? 1) > 1 ? ' · Lv.' + building.level : '';
@@ -652,7 +690,7 @@ function drawParcelMarkers(parcels) {
   const signature = keys.join(';');
   if (element.dataset.signature !== signature) {
     element.innerHTML = parcels.map((parcel) => '<button type="button" class="parcel-marker" data-action="toggle-parcel" data-id="' +
-      parcelKey(parcel) + '" aria-label="' + (parcel.x + 1) + '열 ' + (parcel.y + 1) + '행 부지"></button>').join('');
+      parcelKey(parcel) + '" aria-label="' + tileName(parcel) + ' 부지"></button>').join('');
     element.dataset.signature = signature;
   }
   for (const [index, marker] of Array.from(element.children).entries()) {
@@ -677,7 +715,7 @@ function renderCampus() {
   }
   $('#build-button').disabled = !state || !!expansion;
   $('#pave-button').disabled = !state;
-  $('#expand-button').disabled = !state || !!expansion || !game.availableParcels(state, activeCampus).length;
+  $('#expand-button').disabled = !state || !!expansion;
   const second = $('#second-campus');
   const unlocked = game.campusUnlocked(state, 2);
   $('#campus-switch').hidden = !state;
@@ -691,7 +729,8 @@ function renderCampus() {
   $('#map-stat').innerHTML = '전체 강의 수용 인원 <strong>' + people(state ? game.campusCapacity(state) : 0) + '</strong>';
   const hint = $('#map-footnote');
   hint.hidden = !!state && !placement && !expansion && !pavingEdit;
-  hint.textContent = expansion ? '＋ 표시가 있는 부지를 선택하세요.' :
+  hint.textContent = expansion ? (game.availableParcels(state, activeCampus).length ?
+    '＋ 표시가 있는 부지를 선택하세요. 여러 곳을 함께 매입할 수 있습니다.' : '현재 확장 한도에 도달했습니다.') :
     pavingEdit ? '지도에서 편집할 칸이나 구간을 선택하세요.' :
       placement?.point ? (assessSite(placement.point).ok ? '위치를 선택했습니다. 다른 칸을 눌러 바꿀 수 있어요.' : assessSite(placement.point).message) :
         '빈 격자를 눌러 위치를 선택하세요.';
@@ -943,7 +982,9 @@ function showDialog(titleText, contents, submit, confirm = '확인', cancel = '�
 }
 
 function tileName({ x, y }) {
-  return integer.format(x + 1) + '열 ' + integer.format(y + 1) + '행';
+  const column = x < 0 ? '서쪽 ' + (-x) + '열' : (x + 1) + '열';
+  const row = y < 0 ? '북쪽 ' + (-y) + '행' : (y + 1) + '행';
+  return column + ' ' + row;
 }
 
 function stopName(stop) {
@@ -1067,7 +1108,7 @@ function groupUpgradeDialog(id) {
   const rows = quote.entries.map((entry) => '<li><span>' + tileName(entry) + ' · Lv.' + entry.current + '</span><strong>' +
     (entry.reason ? '제외 · ' + entry.reason : 'Lv.' + entry.level + ' · ' + entry.duration + '일') + '</strong></li>').join('');
   showDialog(FACILITIES[building.type].name + ' 일괄 업그레이드',
-    '<p>업그레이드 가능한 동은 같은 날 착공하며, 공사 중에도 현재 시설 효과를 유지합니다.</p>' +
+    '<p>업그레이드 가능한 시설은 같은 날 착공하며, 공사 중에도 현재 시설 효과를 유지합니다.</p>' +
     '<ul class="panel-list">' + rows + '</ul>' + line('총 공사비', money(quote.cost)) +
     line('마지막 완료 예정일', calendar(state.day + quote.duration)),
     () => game.startGroupUpgrade(state, id, quote), '일괄 업그레이드 시작');
@@ -1250,14 +1291,14 @@ function handleAction(action, id) {
       return updateChoices();
     case 'place-main':
       if (state || choosing.size !== 3) return;
-      placement = { type: 'main', point: null };
+      placement = { type: 'main', point: null, rotation: 0 };
       render();
       window.scrollTo(0, 0);
       canvas.focus({ preventScroll: true });
       return;
     case 'begin':
       if (state || choosing.size !== 3 || !placement?.point || !assessSite(placement.point).ok) return;
-      state = game.createGame([...choosing], undefined, placement.point, difficulty);
+      state = game.createGame([...choosing], undefined, { ...placement.point, rotation: placement.rotation }, difficulty);
       elapsed = 0;
       resetCampusView(1);
       selected = game.mainBuilding(state).id;
@@ -1324,11 +1365,33 @@ function handleAction(action, id) {
       }
       break;
     case 'facility':
-      placement = { type: id, point: null };
+      placement = { type: id, point: null, rotation: 0 };
       break;
+    case 'rotate-building':
+      if (!placement) return;
+      placement.rotation = (placement.rotation + 1) % 4;
+      renderCampus();
+      return;
+    case 'demolish': {
+      const target = state.buildings.find(item => item.id === Number(id));
+      if (!target || target.type === 'main') return;
+      const name = FACILITIES[target.type].name;
+      const route = state.shuttleRoutes?.some(item => [item.first, item.second].includes(target.id));
+      showDialog(name + ' 철거', '<p>' + tileName(target) + '의 ' + name + (FACILITIES[target.type].group === 'landscape' ? ' 한 구역' : ' 한 동') + '을 철거할까요?</p>' +
+        '<p>부지는 즉시 비워지고 시설 효과와 진행 중인 공사가 사라집니다. 철거는 무료이며 공사비는 환불되지 않습니다.</p>' +
+        (route ? '<p>연결된 셔틀 노선도 삭제됩니다.</p>' : ''), () => {
+          const result = game.demolishBuilding(state, target.id);
+          if (result.ok) {
+            selected = null;
+            toast(name + ' 철거 완료');
+          }
+          return result;
+        }, '철거 확정');
+      return;
+    }
     case 'confirm-build': {
       if (!placement?.point) return;
-      const result = game.startBuilding(state, placement.type, placement.point.x, placement.point.y, activeCampus);
+      const result = game.startBuilding(state, placement.type, placement.point.x, placement.point.y, activeCampus, placement.rotation);
       if (!result.ok) { toast(result.message); return; }
       selected = result.building.id;
       placement = null;
@@ -1520,6 +1583,14 @@ canvas.addEventListener('click', (event) => {
 });
 canvas.addEventListener('focus', drawMap);
 canvas.addEventListener('blur', drawMap);
+document.addEventListener('keydown', event => {
+  if (!placement || currentTab !== 'campus' || dialog.open || event.repeat ||
+    event.ctrlKey || event.metaKey || event.altKey || event.code !== 'KeyR' ||
+    event.target.matches('input, textarea, select, [contenteditable]')) return;
+  event.preventDefault();
+  handleAction('rotate-building');
+});
+
 canvas.addEventListener('keydown', (event) => {
   const shifts = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (event.key === 'Enter') {
@@ -1529,9 +1600,10 @@ canvas.addEventListener('keydown', (event) => {
     event.preventDefault();
     const [dx, dy] = shifts[event.key];
     const grid = game.campusGrid(state, expansion ? game.availableParcels(state, activeCampus) : [], activeCampus);
+    const { left = 0, top = 0 } = grid;
     keyboardCell = {
-      x: Math.max(0, Math.min(grid.width - 1, keyboardCell.x + dx)),
-      y: Math.max(0, Math.min(grid.height - 1, keyboardCell.y + dy)),
+      x: Math.max(left, Math.min(left + grid.width - 1, keyboardCell.x + dx)),
+      y: Math.max(top, Math.min(top + grid.height - 1, keyboardCell.y + dy)),
     };
     if (placement || pavingEdit) hover = keyboardCell;
     drawMap();

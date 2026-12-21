@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { FACILITIES } from './catalog.js';
+import { buildingSpec, FACILITIES } from './catalog.js';
+import { landscapePlan } from './landscape.js';
 import { site, seasonAt, sceneKey } from './campus-space.js';
 import { campusCamera } from './camera.js';
 import { buildWorld, batch, lightLamps } from './campus-world.js';
@@ -130,7 +131,7 @@ export function makeCampus3D(canvas, refresh, context) {
       canvas.dataset.season = seasonNames[season];
       buildWorld(world, buildings, day, options, season, focus ?? { x: 0, z: 0, distance: 0 });
       const radius = Math.hypot(grid.width, grid.height) * 0.56;
-      sun.target.position.set(grid.width / 2, 0, grid.height / 2);
+      sun.target.position.set((grid.left ?? 0) + grid.width / 2, 0, (grid.top ?? 0) + grid.height / 2);
       sun.position.copy(sun.target.position).add(new T.Vector3(-16, 26, 17));
       Object.assign(sun.shadow.camera, {
         left: -radius,
@@ -147,7 +148,7 @@ export function makeCampus3D(canvas, refresh, context) {
     const { preview, pavingPreview, parcels, selectedIds, cursor } = options;
     const stamp = options.overlayRevision;
     if (stamp !== overlayKey) {
-      const { box, finish } = batch(overlay);
+      const { box, finish, select } = batch(overlay);
       function outline(x, z, w, d, color, fill = false) {
         if (fill) box(color, x + w / 2, 0.072, z + d / 2, w - 0.055, 0.024, d - 0.055);
         for (const j of [0, 1]) {
@@ -155,11 +156,14 @@ export function makeCampus3D(canvas, refresh, context) {
           box(color, x + w / 2, 0.109, z + j * d, w, 0.08, 0.05);
         }
       }
-      for (const b of buildings)
-        if (selectedIds.includes(b.id)) {
-          const s = site(b, day);
-          outline(b.x, b.y, s.width, s.height, 0xffb13e);
-        }
+      const selected = buildings.filter(b => selectedIds.includes(b.id));
+      if (selected.length > 1 && FACILITIES[selected[0].type].group === 'landscape') {
+        for (const { x, y: z, dx, dy } of landscapePlan(selected).edges)
+          box(0xffb13e, x, .109, z, dx ? .05 : 1, .08, dy ? .05 : 1);
+      } else for (const b of selected) {
+        const s = site(b, day);
+        outline(b.x, b.y, s.width, s.height, 0xffb13e);
+      }
       for (const p of parcels) outline(p.x, p.y, p.size, p.size, p.selected ? 0xe98746 : 0xd9c6a1, true);
       if (pavingPreview)
         for (const p of pavingPreview.cells)
@@ -172,8 +176,14 @@ export function makeCampus3D(canvas, refresh, context) {
             true,
           );
       if (preview) {
-        const { width: w, height: d } = FACILITIES[preview.type];
+        const { width: w, height: d } = buildingSpec(preview);
         outline(preview.x, preview.y, w, d, preview.ok ? 0x37bb8a : 0xe25043, true);
+        const x = preview.x + w / 2, z = preview.y + d / 2;
+        select(null, preview, x, z);
+        const tip = z + FACILITIES[preview.type].height / 2 - .1;
+        box(0xffffff, x, .15, tip - .32, .1, .04, .58);
+        for (const j of [-1, 1]) box(0xffffff, x + j * .12, .15, tip - .14, .1, .04, .4, -j * Math.PI / 4);
+        select(null);
       } else if (cursor) outline(cursor.x, cursor.y, 1, 1, 0xffda67);
       finish();
       overlayKey = stamp;

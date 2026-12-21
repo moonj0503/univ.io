@@ -42,13 +42,14 @@ export function campusCamera(canvas, refresh) {
     distance = initial;
     pitch = Math.asin(37 / 72);
     yaw = Math.PI / 4;
-    target.set(grid.width / 2, 0, grid.height / 2);
+    target.set((grid.left ?? 0) + grid.width / 2, 0, (grid.top ?? 0) + grid.height / 2);
     update();
   }
   function resize(next, width, height) {
+    const sameGrid = grid?.width === next.width && grid.height === next.height &&
+      grid.left === next.left && grid.top === next.top;
     if (
-      grid?.width === next.width &&
-      grid.height === next.height &&
+      sameGrid &&
       viewportWidth === width &&
       viewportHeight === height
     )
@@ -60,7 +61,7 @@ export function campusCamera(canvas, refresh) {
     const span = next.width + next.height;
     const scale = Math.min(width / (span * 36 + 290), height / (span * 18.5 + 206));
     initial = height / (36 * Math.SQRT2 * scale);
-    if (!grid || grid.width !== next.width || grid.height !== next.height) {
+    if (!sameGrid) {
       grid = next;
       reset();
     } else {

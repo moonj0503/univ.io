@@ -21,7 +21,10 @@ function newCollege(id) {
     publications: 0, annualPublications: 0, grants: 0, graduated: 0, hired: 0, employment: null };
 }
 
-export function assessMainPlacement(x, y) {
+const validRotation = rotation => [0, 1, 2, 3].includes(rotation);
+
+export function assessMainPlacement(x, y, rotation = 0) {
+  if (!validRotation(rotation)) return failure('건물 방향을 확인해 주세요.');
   return fitsGrid(FACILITIES.main, GRID, x, y) ? success : failure('본관 전체가 캠퍼스 부지 안에 들어와야 합니다.');
 }
 
@@ -33,7 +36,7 @@ export function createGame(ids, seed = Date.now(), mainPosition, difficulty = 'h
     throw new Error('개교할 단과대 3곳을 골라 주세요.');
   }
   if (mainPosition !== undefined) {
-    const result = assessMainPlacement(mainPosition?.x, mainPosition?.y);
+    const result = assessMainPlacement(mainPosition?.x, mainPosition?.y, mainPosition?.rotation);
     if (!result.ok) throw new Error(result.message);
   }
   const state = {
@@ -125,6 +128,7 @@ export function readSave(value) {
 
 function validSavedBuilding(building) {
   if (!building || !Object.hasOwn(FACILITIES, building.type)) return false;
+  if (building.rotation !== undefined && !validRotation(building.rotation)) return false;
   if (building.footprintHeight !== undefined &&
     (building.type !== 'hospital' || ![2, FACILITIES.hospital.height].includes(building.footprintHeight))) return false;
   if (building.campus !== undefined && ![1, 2].includes(building.campus)) return false;
@@ -236,22 +240,23 @@ function sharesBuildingEdge(first, second) {
 }
 
 export function buildingLinks(buildings, day) {
-  const complete = buildings.filter(({ type, completeDay }) => isBuildingStructure(type) && completeDay <= day);
+  const complete = buildings.filter(({ type, completeDay }) => FACILITIES[type].group !== 'transport' && completeDay <= day);
   const origin = (building, x, y) => `${building.campus ?? 1}:${building.type}:${x},${y}`;
   const byOrigin = new Map(complete.map((building) => [origin(building, building.x, building.y), building]));
   const links = [];
   for (const first of complete) {
     const { x, y, type } = first;
     const { width, height } = buildingSpec(first);
-    for (let offset = 1 - FACILITIES[type].height; offset < height; offset++) {
+    const span = Math.max(FACILITIES[type].width, FACILITIES[type].height);
+    for (let offset = 1 - span; offset < height; offset++) {
       const second = byOrigin.get(origin(first, x + width, y + offset));
       if (second && sharesBuildingEdge(first, second)) {
         links.push({ first, second, aligned: offset === 0, side: 'right', opposite: 'left' });
       }
     }
-    for (let offset = 1 - width; offset < width; offset++) {
+    for (let offset = 1 - span; offset < width; offset++) {
       const second = byOrigin.get(origin(first, x + offset, y + height));
-      if (second) links.push({ first, second, aligned: offset === 0, side: 'front', opposite: 'back' });
+      if (second && sharesBuildingEdge(first, second)) links.push({ first, second, aligned: offset === 0, side: 'front', opposite: 'back' });
     }
   }
   return links;
@@ -291,8 +296,9 @@ export function buildingGroup(state, id) {
 function addMainBuilding(state, position) {
   const { width, height } = FACILITIES.main;
   const grid = campusGrid(state);
-  for (let y = grid.height - height; y >= 0 && !position; y--) {
-    for (let x = grid.width - width; x >= 0 && !position; x--) {
+  const { left = 0, top = 0 } = grid;
+  for (let y = top + grid.height - height; y >= top && !position; y--) {
+    for (let x = left + grid.width - width; x >= left && !position; x--) {
       const cells = Array.from({ length: width * height }, (_, i) => [x + i % width, y + Math.floor(i / width)]);
       if (cells.every(([column, row]) => ownsCampusCell(state, column, row) && !buildingAt(state, column, row))) {
         position = { x, y };
@@ -307,7 +313,7 @@ function addMainBuilding(state, position) {
   }
   const { x, y } = position;
   const level = Math.max(1, ...state.buildings.map((building) => building.upgrade?.level ?? building.level ?? 1));
-  state.buildings.unshift({ id: state.nextBuilding++, type: 'main', x, y,
+  state.buildings.unshift({ id: state.nextBuilding++, type: 'main', x, y, rotation: position.rotation ?? 0,
     startDay: state.day, completeDay: state.day, conditionDay: state.day, level, exterior: DEFAULT_EXTERIOR });
 }
 
@@ -327,16 +333,18 @@ export function campusGrid(state, preview = [], campus = 1) {
   const parcels = [...campusParcels(state, campus), ...preview];
   const main = campus === 1 ? mainBuilding(state) : null;
   const { size } = CAMPUS_EXPANSION;
+  const left = Math.min(0, ...parcels.map(p => p.x));
+  const top = Math.min(0, ...parcels.map(p => p.y));
   return {
-    width: Math.max(original.width, main ? main.x + FACILITIES.main.width : 0, ...parcels.map(({ x }) => x + size)),
-    height: Math.max(original.height, main ? main.y + FACILITIES.main.height : 0, ...parcels.map(({ y }) => y + size)),
+    ...(left ? { left } : {}), ...(top ? { top } : {}),
+    width: Math.max(original.width, main ? main.x + FACILITIES.main.width : 0, ...parcels.map(({ x }) => x + size)) - left,
+    height: Math.max(original.height, main ? main.y + FACILITIES.main.height : 0, ...parcels.map(({ y }) => y + size)) - top,
   };
 }
 
 export function ownsCampusCell(state, x, y, campus = 1) {
-  if (x < 0 || y < 0) return false;
   const original = originalLand(state, campus);
-  if (x < original.width && y < original.height) return true;
+  if (x >= 0 && y >= 0 && x < original.width && y < original.height) return true;
   if (campus === 1 && x >= CAMPUS_EXPANSION.width && buildingAt(state, x, y)?.type === 'main') return true;
   const { size } = CAMPUS_EXPANSION;
   return campusParcels(state, campus).some((parcel) => x >= parcel.x && x < parcel.x + size &&
@@ -347,18 +355,31 @@ function validParcel(parcel) {
   if (!parcel) return false;
   const { x, y } = parcel;
   const { size, width, height } = CAMPUS_EXPANSION;
-  return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 &&
+  return Number.isInteger(x) && Number.isInteger(y) && x >= CAMPUS_EXPANSION.min && y >= CAMPUS_EXPANSION.min &&
     x % size === 0 && y % size === 0 && x + size <= width && y + size <= height;
+}
+
+export function expansionLimit(state) {
+  const level = mainBuilding(state)?.level ?? 1;
+  const reach = CAMPUS_EXPANSION.reach[level - 1];
+  return { level, reach, next: CAMPUS_EXPANSION.reach[level],
+    width: GRID.width + reach * 2, height: GRID.height + reach * 2 };
 }
 
 export function availableParcels(state, campus = 1) {
   if (!campusUnlocked(state, campus)) return [];
-  const { size, width, height } = CAMPUS_EXPANSION;
+  const { size } = CAMPUS_EXPANSION;
+  const { reach } = expansionLimit(state);
+  const original = originalLand(state, campus);
+  const purchased = new Set(campusParcels(state, campus).map(({ x, y }) => x + ',' + y));
+  const owns = (x, y) => (x >= 0 && y >= 0 && x < original.width && y < original.height) ||
+    purchased.has(x + ',' + y);
   const result = [];
-  for (let y = 0; y < height; y += size) {
-    for (let x = 0; x < width; x += size) {
-      if (!ownsCampusCell(state, x, y, campus) && [[x - size, y], [x + size, y], [x, y - size], [x, y + size]]
-        .some(([column, row]) => ownsCampusCell(state, column, row, campus))) result.push({ x, y });
+  for (let y = -reach; y < GRID.height + reach; y += size) {
+    for (let x = -reach; x < GRID.width + reach; x += size) {
+      if (!owns(x, y) && (owns(x - size, y) || owns(x + size, y) || owns(x, y - size) || owns(x, y + size))) {
+        result.push({ x, y });
+      }
     }
   }
   return result;
@@ -424,7 +445,8 @@ export function buildingAt(state, x, y, campus = 1) {
 
 const pavingKey = ({ x, y }) => x + ',' + y;
 const validPavingPoint = (point) => point && Number.isInteger(point.x) && Number.isInteger(point.y) &&
-  point.x >= 0 && point.y >= 0 && point.x < CAMPUS_EXPANSION.width && point.y < CAMPUS_EXPANSION.height;
+  point.x >= CAMPUS_EXPANSION.min && point.y >= CAMPUS_EXPANSION.min &&
+  point.x < CAMPUS_EXPANSION.width && point.y < CAMPUS_EXPANSION.height;
 
 export function pavingForCampus(state, campus = 1) {
   return (state?.paving ?? []).filter((cell) => cell.campus === campus);
@@ -549,9 +571,9 @@ export function constructionCost(type, state) {
   return round(FACILITIES[type].cost * SETTINGS.constructionMultiplier * rules(state).build);
 }
 
-function fitsGrid(spec, grid, x, y) {
-  return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 &&
-    x + spec.width <= grid.width && y + spec.height <= grid.height;
+function fitsGrid(spec, { left = 0, top = 0, width, height }, x, y) {
+  return Number.isInteger(x) && Number.isInteger(y) && x >= left && y >= top &&
+    x + spec.width <= left + width && y + spec.height <= top + height;
 }
 
 export function constructionRestriction(state, type) {
@@ -563,11 +585,12 @@ export function constructionRestriction(state, type) {
   return null;
 }
 
-export function assessPlacement(state, type, x, y, campus = 1) {
+export function assessPlacement(state, type, x, y, campus = 1, rotation = 0) {
   if (!Object.hasOwn(FACILITIES, type)) return failure('시설을 선택해 주세요.');
   if (type === 'main') return failure('본관은 기본 시설이며 추가로 지을 수 없습니다.');
   if (!campusUnlocked(state, campus)) return failure('본관 4레벨에서 제2캠퍼스가 열립니다.');
-  const spec = FACILITIES[type];
+  if (!validRotation(rotation)) return failure('건물 방향을 확인해 주세요.');
+  const spec = buildingSpec({ type, rotation });
   const restriction = constructionRestriction(state, type);
   if (restriction) return failure(restriction);
   const grid = campusGrid(state, [], campus);
@@ -593,19 +616,30 @@ export function assessPlacement(state, type, x, y, campus = 1) {
   return success;
 }
 
-export function startBuilding(state, type, x, y, campus = 1) {
-  const validation = assessPlacement(state, type, x, y, campus);
+export function startBuilding(state, type, x, y, campus = 1, rotation = 0) {
+  const validation = assessPlacement(state, type, x, y, campus, rotation);
   if (!validation.ok) return validation;
   const spec = FACILITIES[type];
   const cost = constructionCost(type, state);
   state.cash = round(state.cash - cost);
   state.current.capital = round(state.current.capital + cost);
   const completeDay = state.day + spec.duration;
-  const building = { id: state.nextBuilding++, type, x, y, level: 1, startDay: state.day, completeDay,
+  const building = { id: state.nextBuilding++, type, x, y, rotation, level: 1, startDay: state.day, completeDay,
     conditionDay: completeDay, exterior: DEFAULT_EXTERIOR, campus };
   if (type === 'hospital') building.footprintHeight = spec.height;
   state.buildings.push(building);
   return { ok: true, building };
+}
+
+export function demolishBuilding(state, id) {
+  const index = state.buildings.findIndex(building => building.id === id);
+  if (index < 0) return failure('철거할 시설을 찾을 수 없습니다.');
+  if (state.buildings[index].type === 'main') return failure('본관은 철거할 수 없습니다.');
+  state.buildings.splice(index, 1);
+  if (state.shuttleRoutes) {
+    state.shuttleRoutes = state.shuttleRoutes.filter(route => route.first !== id && route.second !== id);
+  }
+  return success;
 }
 
 export function canChangeExterior(state, building) {
@@ -726,7 +760,7 @@ export function startGroupUpgrade(state, id, approvedQuote) {
   if (JSON.stringify(quote) !== JSON.stringify(approvedQuote)) {
     return failure('업그레이드 대상이나 비용이 바뀌었습니다. 창을 닫고 새 견적을 확인해 주세요.');
   }
-  if (!quote.duration) return failure('지금 업그레이드할 수 있는 동이 없습니다.');
+  if (!quote.duration) return failure('지금 업그레이드할 수 있는 시설이 없습니다.');
   if (state.cash < quote.cost) return failure('일괄 업그레이드 비용이 부족합니다.');
   const byId = new Map(state.buildings.map((building) => [building.id, building]));
   const orders = quote.entries.filter(({ level }) => level).map((entry) => ({ ...entry, building: byId.get(entry.id) }));
@@ -734,10 +768,22 @@ export function startGroupUpgrade(state, id, approvedQuote) {
   return success;
 }
 
+export function maintenanceInfo(state, building) {
+  const since = building.conditionDay ?? building.completeDay;
+  const firstWearDay = since + FACILITY_AGE.graceDays + Math.ceil(365 / FACILITY_AGE.wearPerYear);
+  const condition = facilityCondition(building, state.day);
+  const quote = maintenanceQuote(building, facilityCondition(building, Math.max(firstWearDay, state.day)));
+  return { condition, ageDays: Math.max(0, state.day - building.completeDay),
+    daysUntilWear: Math.max(0, firstWearDay - state.day), quote };
+}
+
 export function nextMaintenance(state, building) {
   if (!building || building.completeDay > state.day || building.upgrade || building.maintenance) return null;
   const condition = facilityCondition(building, state.day);
-  if (condition >= 100) return null;
+  return condition >= 100 ? null : maintenanceQuote(building, condition);
+}
+
+function maintenanceQuote(building, condition) {
   const wear = 100 - condition;
   const cost = FACILITIES[building.type].cost * (.18 + wear * .0032) * (1 + .2 * ((building.level ?? 1) - 1));
   return { cost: Math.ceil(cost), duration: 35 + Math.floor(wear * 1.15) };
@@ -750,7 +796,7 @@ export function startMaintenance(state, id) {
   if (state.cash < order.cost) return failure('시설 보수비가 부족합니다.');
   state.cash = round(state.cash - order.cost);
   state.current.capital = round(state.current.capital + order.cost);
-  building.maintenance = { startDay: state.day, completeDay: state.day + order.duration };
+  building.maintenance = { startDay: state.day, completeDay: state.day + order.duration, cost: order.cost };
   return success;
 }
 

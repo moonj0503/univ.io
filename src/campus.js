@@ -1,4 +1,5 @@
-import { buildingSpec, EXTERIORS, FACILITIES, GRID, transportEntrance } from './catalog.js';
+import { landscapePlan } from './landscape.js';
+import { buildingSpec, facing, plotPoint, EXTERIORS, FACILITIES, GRID, transportEntrance } from './catalog.js';
 import { buildingExteriorSummary, buildingGroups, isBuildingStructure } from './game.js';
 
 function lightIntensity(value) {
@@ -68,12 +69,12 @@ function entrance(building, spec, isOpen) {
 // faces the map edge or an obstruction. Never cut through a wing of a complex.
 function doorAccess(form, isOpen) {
   const { entry, group } = form;
-  const y = Math.round(entry.y);
-  const threshold = entry.y - entry.recess;
-  const approach = [{ x: entry.x, y: threshold - entry.width / 2 - .16, door: entry },
-    { x: entry.x, y: threshold, door: entry }, { x: entry.x, y }];
-  const front = { x: Math.floor(entry.x), y };
-  if (isOpen(front.x, y)) return { cell: front, approach };
+  const { dx = 0, dy = 1 } = entry;
+  const edge = { x: dx ? Math.round(entry.x) : entry.x, y: dy ? Math.round(entry.y) : entry.y };
+  const inside = distance => ({ x: entry.x - dx * distance, y: entry.y - dy * distance, door: entry });
+  const approach = [inside(entry.recess + entry.width / 2 + .16), inside(entry.recess), edge];
+  const front = { x: Math.floor(edge.x + dx / 2), y: Math.floor(edge.y + dy / 2) };
+  if (isOpen(front.x, front.y)) return { cell: front, approach };
 
   const tiles = new Set();
   for (const { x, y, w, h } of plotRectangles(group)) {
@@ -95,8 +96,9 @@ function doorAccess(form, isOpen) {
       }
     }
   }
-  const queue = [{ x: front.x + 1, y }, { x: front.x, y }]
-    .sort((a, b) => Math.abs(a.x - entry.x) - Math.abs(b.x - entry.x))
+  const queue = [1, 0].map(step => ({ x: Math.floor(edge.x) + step * Math.abs(dy),
+    y: Math.floor(edge.y) + step * Math.abs(dx) }))
+    .sort((a, b) => Math.hypot(a.x - edge.x, a.y - edge.y) - Math.hypot(b.x - edge.x, b.y - edge.y))
     .map(point => [point]);
   const seen = new Set();
   for (const path of queue) {
@@ -111,9 +113,9 @@ function doorAccess(form, isOpen) {
   return null;
 }
 
-export function campusWalks({ width, height }, owns, buildings, day, paving = [], use3DDoors = false) {
+export function campusWalks({ left = 0, top = 0, width, height }, owns, buildings, day, paving = [], use3DDoors = false) {
   const blocked = new Set();
-  const key = (x, y) => y * width + x;
+  const key = (x, y) => (y - top) * width + x - left;
   for (const building of buildings) {
     const { x, y } = building;
     const spec = buildingSpec(building);
@@ -123,11 +125,11 @@ export function campusWalks({ width, height }, owns, buildings, day, paving = []
   }
   const surface = new Map(paving.map((cell) => [key(cell.x, cell.y), cell]));
   const isOpen = (x, y) => {
-    if (x < 0 || y < 0 || x >= width || y >= height || blocked.has(key(x, y)) || !owns(x, y)) return false;
+    if (x < left || y < top || x >= left + width || y >= top + height || blocked.has(key(x, y)) || !owns(x, y)) return false;
     const tile = surface.get(key(x, y));
     return !tile?.road || tile.walk;
   };
-  const coordinates = (cell) => ({ x: cell % width, y: Math.floor(cell / width) });
+  const coordinates = (cell) => ({ x: left + cell % width, y: top + Math.floor(cell / width) });
   const neighbors = (cell) => {
     const { x, y } = coordinates(cell);
     return adjacentCells(x, y).filter((next) => isOpen(next.x, next.y)).map((next) => key(next.x, next.y));
@@ -140,15 +142,19 @@ export function campusWalks({ width, height }, owns, buildings, day, paving = []
     // entrance for the shared route, never the seam between the two wings.
     if (use3DDoors && form.entry) {
       const fronts = form.group.map(member => {
-        const { width, height } = buildingSpec(member);
-        return { x: member.x + width / 2, y: member.y + height, height, member };
+        const height = member.footprintHeight ?? FACILITIES[member.type].height;
+        const outside = plotPoint(member, 0, height / 2 + .5);
+        return { ...plotPoint(member, 0, height / 2), height, member,
+          open: isOpen(Math.floor(outside.x), Math.floor(outside.y)) };
       }).sort((a, b) => b.y - a.y);
-      const front = fronts.find(p => isOpen(Math.floor(p.x), p.y)) ?? fronts[0];
+      const front = fronts.find(p => p.open) ?? fronts[0];
       const depth = front.member.exterior === 'stone' && front.member.type === 'main' ? 6.9 : 8.7;
-      form.entry = { id: front.member.id, x: front.x, width: .31, recess: 0,
-        y: front.y - Math.min(.48, front.height * (.5 - depth / 24)) };
+      const inset = Math.min(.48, front.height * (.5 - depth / 24));
+      form.entry = { id: front.member.id, width: .31, recess: 0, ...facing(front.member),
+        ...plotPoint(front.member, 0, front.height / 2 - inset) };
     }
-    const access = form.entry ? doorAccess(form, isOpen) : { cell: entrance(building, spec, isOpen), approach: [] };
+    const access = form.entry ? doorAccess(form, isOpen) : {
+      cell: form.group.map(member => entrance(member, buildingSpec(member), isOpen)).find(Boolean), approach: [] };
     return access?.cell ? [{ cell: key(access.cell.x, access.cell.y), approach: access.approach }] : [];
   });
   const walks = [];
@@ -313,7 +319,7 @@ export function vehiclePositions(routes, elapsed) {
     let path = circuits.get(route);
     if (!path) {
       const centers = points.map(({x,y}) => ({x:x+.5, y:y+.5}));
-      if (parking) centers.unshift({ x: parking.x + 1.5, y: parking.y + .94 });
+      if (parking) centers.unshift(plotPoint(parking, .5, -.06));
       path = roadPath(route, centers);
     }
     const pause = parking ? 1800 : 0;
@@ -349,7 +355,7 @@ function studentRoute(cells, points) {
     length += size;
   }
   // At time zero the first walker is outside, including on a paused campus.
-  const initial = points[0].door ? (Math.round(points[0].door.y) - points[0].y) / walkSpeed : 0;
+  const initial = points[0].door ? Math.hypot(points[2].x - points[0].x, points[2].y - points[0].y) / walkSpeed : 0;
   return { cells, segments, length, initial, startDoor: points[0].door, endDoor: points.at(-1).door };
 }
 
@@ -373,7 +379,7 @@ export function studentPositions(walks, count, elapsed) {
     const door = a.door ?? b.door;
     const x = a.x + dx * fraction, y = a.y + dy * fraction;
     // Hide at the facade, even when the actual doorway is recessed.
-    const gap = door ? y - door.y : Infinity;
+    const gap = door ? (x - door.x) * (door.dx ?? 0) + (y - door.y) * (door.dy ?? 1) : Infinity;
     if (gap <= .03) continue;
     const opacity = Math.min(1, (gap - .03) / .1);
     visible.push({ id, x, y, door, opacity,
@@ -567,7 +573,12 @@ export function makeCampus(canvas, terrainCanvas = null) {
   let width = 0;
   let height = 0;
 
+  let rotatedPlot = null;
   function project(x, y, z = 0) {
+    if (rotatedPlot) {
+      const spec = FACILITIES[rotatedPlot.type];
+      ({ x, y } = plotPoint(rotatedPlot, x - rotatedPlot.x - spec.width / 2, y - rotatedPlot.y - spec.height / 2));
+    }
     return { x: (x - y) * halfWidth, y: (x + y) * halfHeight - z };
   }
 
@@ -590,6 +601,15 @@ export function makeCampus(canvas, terrainCanvas = null) {
   function cell(clientX, clientY) {
     const point = inverse(local(clientX, clientY));
     return { x: Math.floor(point.x), y: Math.floor(point.y) };
+  }
+
+  function drawDirection(building) {
+    const tip = (building.footprintHeight ?? FACILITIES[building.type].height) / 2 - .05;
+    drawPoly([[0, 0], [.22, .23], [.07, .23], [.07, .56], [-.07, .56], [-.07, .23], [-.22, .23]]
+      .map(([u, v]) => {
+        const { x, y } = plotPoint(building, u, tip - v);
+        return [x, y, 0];
+      }), '#fff', '#365265');
   }
 
   function drawPoly(points, fill, stroke, thickness = 1) {
@@ -643,9 +663,9 @@ export function makeCampus(canvas, terrainCanvas = null) {
     context.fill();
   }
 
-  function ground({ width, height }, owns) {
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
+  function ground({ left = 0, top = 0, width, height }, owns) {
+    for (let y = top; y < top + height; y++) {
+      for (let x = left; x < left + width; x++) {
         if (!owns(x, y)) continue;
         if (!owns(x, y + 1)) drawPoly([[x, y + 1], [x + 1, y + 1], [x + 1, y + 1, -13], [x, y + 1, -13]], '#7a7a53');
         if (!owns(x + 1, y)) drawPoly([[x + 1, y], [x + 1, y + 1], [x + 1, y + 1, -13], [x + 1, y, -13]], '#686c4e');
@@ -920,6 +940,28 @@ export function makeCampus(canvas, terrainCanvas = null) {
     if (level >= 5) landscapeShelter(x + .91, y + .16, 1.18, .47);
   }
 
+  function mergedLandscape(group) {
+    const { surfaces, features } = landscapePlan(group);
+    const colors = { grass: '#90ad61', stone: '#ddd2b8', border: '#a99978',
+      path: '#e0d7c3', water: '#648f8d', deck: '#ae8057' };
+    for (const { x, y, w, h, kind, round } of surfaces) {
+      const shape = round ? Array.from({ length: 20 }, (_, i) =>
+        [x + w / 2 * Math.cos(i * Math.PI / 10), y + h / 2 * Math.sin(i * Math.PI / 10)]) :
+        quad(x - w / 2, y - h / 2, w, h);
+      drawPoly(shape, colors[kind], colors[kind], .6);
+    }
+    for (const { owner, kind, x, y } of features.sort(buildingOrder)) {
+      if (kind === 'island') spot(x, y, 1, 12, '#9da96c', .55);
+      if (kind === 'tree' || kind === 'island') tree(x, y, owner.id);
+      if (kind === 'fountain') landscapeFountain(x, y, .76);
+      if (kind === 'flowers') {
+        for (const j of [-1, 0, 1]) spot(x + j * .1, y, 3, 3, j ? '#e17665' : '#f6c267', .8);
+      }
+      if (kind === 'bench') block(x - .27, y - .08, .54, .16, 5, ['#896c51', '#705641', '#ba986c']);
+      if (kind === 'shelter') landscapeShelter(x - .32, y - .2, .64, .4);
+    }
+  }
+
   function landscaping(building, spec) {
     const { x, y } = building;
     const level = building.level ?? 1;
@@ -1070,7 +1112,8 @@ export function makeCampus(canvas, terrainCanvas = null) {
       spot(-4 + random(i * 7 + 3) * 21, -4 + random(i * 7 + 4) * 16, 0,
         1 + random(i * 7 + 5) * 5, i % 2 ? '#d5d6a223' : '#73865529', .43);
     }
-    const adapt = ([x, y]) => [extendTerrain(x, GRID.width, grid.width), extendTerrain(y, GRID.height, grid.height)];
+    const adapt = ([x, y]) => [(grid.left ?? 0) + extendTerrain(x, GRID.width, grid.width),
+      (grid.top ?? 0) + extendTerrain(y, GRID.height, grid.height)];
     for (const path of paths) drawPoly(path.map(adapt), '#cebd98', '#b1a17b');
     ground(grid, owns);
     drawPaving(paving, driveways);
@@ -1161,18 +1204,19 @@ export function makeCampus(canvas, terrainCanvas = null) {
     }
     width = rect.width;
     height = rect.height;
+    const { left = 0, top = 0 } = grid;
     const span = grid.width + grid.height;
     const scale = Math.min(width / (span * halfWidth + 290), height / (span * halfHeight + 206)) * zoom;
     transform = {
-      x: width / 2 - (grid.width - grid.height) * halfWidth * scale / 2 + pan.x,
-      y: height / 2 - span * halfHeight * scale / 2 + pan.y,
+      x: width / 2 - ((grid.width - grid.height) / 2 + left - top) * halfWidth * scale + pan.x,
+      y: height / 2 - (span / 2 + left + top) * halfHeight * scale + pan.y,
       scale,
     };
     const buildings = [...(state?.buildings ?? [])].sort(buildingOrder);
     const driveways = new Set(buildings.filter((building) => FACILITIES[building.type].group === 'transport' && building.completeDay <= state.day)
       .map((building) => cellKey(transportEntrance(building))));
     if (terrainContext && landRevision !== undefined) {
-      const key = [landRevision, [...driveways].join(';'), grid.width, grid.height, width, height, dpr, zoom, pan.x, pan.y].join(':');
+      const key = [landRevision, [...driveways].join(';'), left, top, grid.width, grid.height, width, height, dpr, zoom, pan.x, pan.y].join(':');
       if (key !== terrainKey) {
         terrainCanvas.width = pixelWidth;
         terrainCanvas.height = pixelHeight;
@@ -1212,8 +1256,12 @@ export function makeCampus(canvas, terrainCanvas = null) {
       const { building, plan, right, front } = form;
       const spec = buildingSpec(building);
       if (building.completeDay > state.day) construction(building, spec);
-      else if (!plan) landscaping(building, spec);
-      else {
+      else if (!plan && form.group.length > 1) mergedLandscape(form.group);
+      else if (!plan) {
+        rotatedPlot = building.rotation ? building : null;
+        landscaping(building, FACILITIES[building.type]);
+        rotatedPlot = null;
+      } else {
         const faces = buildingFaces(form, night, fine);
         if (traffic.length) {
           const solids = faces.filter(({ solid }) => solid)
@@ -1232,6 +1280,7 @@ export function makeCampus(canvas, terrainCanvas = null) {
         }
       }
     }
+    for (const building of buildings) if (building.rotation && buildingSpec(building).group !== 'landscape') drawDirection(building);
     for (const traveler of traffic) traveler.draw(traveler);
     if (sunset > 0 || night > 0) {
       context.save();
@@ -1254,9 +1303,10 @@ export function makeCampus(canvas, terrainCanvas = null) {
       const fill = pavingPreview.ok ? (pavingPreview.remove ? '#eac48496' : '#cde7b5a8') : '#c85d55a8';
       for (const { x, y } of pavingPreview.cells) drawPoly(quad(x, y, 1, 1), fill, '#fff3ce', 1.5);
     } else if (preview) {
-      const spec = FACILITIES[preview.type];
+      const spec = buildingSpec(preview);
       drawPoly(quad(preview.x, preview.y, spec.width, spec.height),
         preview.ok ? '#fff4c17a' : '#bf554c84', preview.ok ? '#fff6d6' : '#7e2723', 2.2);
+      drawDirection(preview);
     } else if (cursor) {
       drawPoly(quad(cursor.x, cursor.y, 1, 1), '#fff7db59', '#fff4d1', 1.7);
     }
@@ -1300,6 +1350,11 @@ export function makeCampus(canvas, terrainCanvas = null) {
       if (plan) {
         return buildingFaces(form).some(({ solid, points }) =>
           solid && containsPoint(points.map(([x, y, z]) => project(x, y, z)), point));
+      }
+      if (form.group.length > 1) {
+        const tile = inverse(point);
+        return plotRectangles(form.group).some(({ x, y, w, h }) =>
+          tile.x >= x && tile.y >= y && tile.x < x + w && tile.y < y + h);
       }
       const top = building.completeDay > state.day ? 16 : 0;
       for (let z = 0; z <= top; z += 4) {

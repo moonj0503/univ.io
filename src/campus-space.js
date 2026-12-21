@@ -45,6 +45,7 @@ export function site(building, day) {
 export function sceneKey(buildings, day, options) {
   const { grid, landRevision, paving } = options;
   return [
+    grid.left ?? 0, grid.top ?? 0,
     grid.width,
     grid.height,
     landRevision,
@@ -56,6 +57,7 @@ export function sceneKey(buildings, day, options) {
         b.type,
         b.x,
         b.y,
+        b.rotation,
         b.footprintHeight,
         b.level,
         b.exterior,

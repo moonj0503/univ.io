@@ -1,5 +1,10 @@
 export const GRID = { width: 12, height: 8 };
-export const CAMPUS_EXPANSION = { size: 2, width: 24, height: 20, cost: 60 };
+const expansionReach = [4, 6, 8, 10, 12];
+export const CAMPUS_EXPANSION = {
+  size: 2, cost: 60, reach: expansionReach,
+  min: -expansionReach.at(-1),
+  width: GRID.width + expansionReach.at(-1), height: GRID.height + expansionReach.at(-1),
+};
 export const PAVING = {
   walk: { name: '보행로', cost: 1 },
   road: { name: '차도', cost: 3 },
@@ -130,13 +135,27 @@ export const FACILITIES = {
 
 export function buildingSpec(building) {
   const spec = FACILITIES[building.type];
-  return building.footprintHeight === undefined || building.footprintHeight === spec.height
-    ? spec : { ...spec, height: building.footprintHeight };
+  const height = building.footprintHeight ?? spec.height;
+  if (building.rotation % 2) return { ...spec, width: height, height: spec.width };
+  return height === spec.height ? spec : { ...spec, height };
+}
+
+// Clockwise quarter turns in grid space, starting at the positive row axis.
+export function facing({ rotation = 0 }) {
+  return [{ dx: 0, dy: 1 }, { dx: -1, dy: 0 }, { dx: 0, dy: -1 }, { dx: 1, dy: 0 }][rotation];
+}
+
+export function plotPoint(building, right, forward) {
+  const { width, height } = buildingSpec(building);
+  const { dx, dy } = facing(building);
+  return { x: building.x + width / 2 + right * dy + forward * dx,
+    y: building.y + height / 2 - right * dx + forward * dy };
 }
 
 export function transportEntrance(building) {
   const spec = FACILITIES[building.type];
-  return { x: building.x + Math.floor(spec.width / 2), y: building.y + spec.height };
+  const point = plotPoint(building, spec.width % 2 ? 0 : .5, spec.height / 2 + .5);
+  return { x: Math.floor(point.x), y: Math.floor(point.y) };
 }
 
 export const RIVALS = [

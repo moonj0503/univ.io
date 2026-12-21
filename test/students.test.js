@@ -161,3 +161,12 @@ test('cars use opposite lanes and follow the tangent around bends and both ends'
   assert.equal(directions.size,2);
   assert.ok(lanes.get(1) - lanes.get(-1) > .3);
 });
+
+test('student paths preserve world coordinates across the west and north edges', () => {
+  const moved = [main, hall].map(b => ({ ...b, x: b.x - 4, y: b.y - 3 }));
+  const paths = campusWalks({ ...grid, left: -4, top: -3 }, () => true, moved, 10);
+  const original = campusWalks(grid, () => true, [main, hall], 10);
+  assert.ok(paths.length);
+  assert.deepEqual(paths.map(p => p.cells), original.map(p =>
+    p.cells.map(({ x, y }) => ({ x: x - 4, y: y - 3 }))));
+});

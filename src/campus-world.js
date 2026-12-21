@@ -1,5 +1,7 @@
 import * as T from 'three';
-import { buildingLinks } from './game.js';
+import { facing } from './catalog.js';
+import { landscapePlan } from './landscape.js';
+import { buildingGroups, buildingLinks } from './game.js';
 import { site } from './campus-space.js';
 import { architecture, foliage } from './architecture.js';
 
@@ -36,8 +38,14 @@ export function clearInstances(group) {
 }
 export function batch(group) {
   const buckets = new Map();
-  let owner = null;
+  let owner = null, pivot = null;
   function add(geo, mat, x, y, z, w, h, d, color, angle = 0) {
+    if (pivot) {
+      const u = x - pivot.x, v = z - pivot.z;
+      x = pivot.x + pivot.dy * u + pivot.dx * v;
+      z = pivot.z - pivot.dx * u + pivot.dy * v;
+      angle -= pivot.angle;
+    }
     if (!buckets.has(geo)) buckets.set(geo, new Map());
     const byMaterial = buckets.get(geo);
     if (!byMaterial.has(mat)) byMaterial.set(mat, []);
@@ -79,7 +87,8 @@ export function batch(group) {
     model,
     finish,
     glow,
-    select: (id) => {
+    select: (id, building, x, z) => {
+      pivot = building?.rotation ? { x, z, ...facing(building), angle: building.rotation * Math.PI / 2 } : null;
       owner = id;
     },
   };
@@ -97,8 +106,9 @@ export function buildWorld(group, buildings, day, options, season, focus) {
     const k = 0.072 * s;
     model(foliage(Math.abs(Math.floor(x * 37 + z * 61)) % 5), x, y, z, k, k, k);
   }
-  for (let x = 0; x < grid.width; x++)
-    for (let z = 0; z < grid.height; z++) {
+  const { left = 0, top = 0 } = grid;
+  for (let x = left; x < left + grid.width; x++)
+    for (let z = top; z < top + grid.height; z++) {
       if (!owns(x, z)) continue;
       box(0x756352, x + 0.5, -0.14, z + 0.5, 1, 0.19, 1);
       box(
@@ -153,15 +163,52 @@ export function buildWorld(group, buildings, day, options, season, focus) {
     }
   }
 
+  const merged = new Set();
+  for (const group of buildingGroups(buildings, day)) {
+    if (group.length < 2 || site(group[0], day).group !== 'landscape') continue;
+    for (const b of group) merged.add(b);
+    const { surfaces, features } = landscapePlan(group);
+    const colors = { grass, stone: granite, border: 0x988a71, path: 0xe0d7c3,
+      water: snow ? 0xaccfdf : 0x4d9bb2, deck: 0x95714f };
+    for (const { owner, kind, x, y: z, w, h, round } of surfaces) {
+      select(owner.id);
+      const top = kind === 'stone' || kind === 'grass' ? .04 : kind === 'deck' ? .085 : .06;
+      (round ? disc : box)(colors[kind], x, top / 2, z, w, top, h);
+    }
+    for (const { owner, kind, x, y: z } of features) {
+      select(owner.id);
+      if (kind === 'tree') tree(x, z, .88 + .06 * (owner.level ?? 1), .04);
+      if (kind === 'flowers') {
+        box(0x865e41, x, .09, z, .32, .1, .28);
+        for (const j of [-1, 0, 1]) disc(snow ? 0xffffff : j ? 0xde7556 : 0xffca70, x + j * .1, .17, z, .11, .12);
+      }
+      if (kind === 'island') {
+        disc(grass, x, .09, z, .56, .09);
+        tree(x, z, .78, .13);
+      }
+      if (kind === 'fountain') {
+        disc(0x988e82, x, .11, z, .9, .12);
+        disc(0x64b8ce, x, .18, z, .78, .035);
+        disc(granite, x, .29, z, .11, .24);
+        disc(0xc7e2e7, x, .42, z, .37, .055);
+      }
+      if (kind === 'bench') box(0x885c37, x, .12, z, .55, .12, .16);
+      if (kind === 'shelter') {
+        for (const j of [-1, 1]) box(0x885c37, x + j * .3, .26, z, .04, .46, .04);
+        box(0xa17d51, x, .51, z, .74, .07, .37);
+      }
+    }
+  }
   for (const b of buildings) {
-    const { x, z, width: w, height: d, group: kind, level, tall, works, rise } = site(b, day);
-    select(b.id);
+    const { x, z, width, height, group: kind, level, tall, works, rise } = site(b, day);
+    const [w, d] = b.rotation % 2 ? [height, width] : [width, height];
+    select(b.id, b, x, z);
     const front = z + d / 2;
     if (works || b.maintenance || b.upgrade) {
       for (const j of [-1, 1]) {
         box(0xd89940, x, 0.115, z + j * (d / 2 - 0.025), w - 0.03, 0.19, 0.035);
         for (let i = 0; i < w * 4; i++)
-          box(steel, b.x + 0.13 + i * 0.25, 0.12, z + j * (d / 2 - 0.022), 0.085, 0.14, 0.05);
+          box(steel, x - w / 2 + 0.13 + i * 0.25, 0.12, z + j * (d / 2 - 0.022), 0.085, 0.14, 0.05);
       }
       box(0xe5aa41, x - w * 0.34, 0.68, z, 0.07, 1.36, 0.07);
       box(0xe5aa41, x - w * 0.11, 1.35, z, w * 0.78, 0.065, 0.065);
@@ -172,6 +219,7 @@ export function buildWorld(group, buildings, day, options, season, focus) {
       for (let i = -1; i <= 1; i++) box(baseColor(i), x + i * 0.41, 0.21, z, 0.32, 0.28, 0.65);
       continue;
     }
+    if (merged.has(b)) continue;
     if (kind === 'landscape') {
       const lake = b.type === 'lake',
         plaza = b.type === 'plaza';
@@ -237,6 +285,7 @@ export function buildWorld(group, buildings, day, options, season, focus) {
   }
   // Connect adjoining facades within the actual shared edge, including staggered plots.
   for (const { first, second, side } of buildingLinks(buildings, day)) {
+    if (merged.has(first)) continue;
     select(first.id);
     const a = site(first, day),
       b = site(second, day),
@@ -248,8 +297,12 @@ export function buildWorld(group, buildings, day, options, season, focus) {
     );
     const x = right ? second.x : (start + end) / 2,
       z = right ? (start + end) / 2 : second.y;
-    const w = right ? 0.44 : (end - start) * 0.58,
-      d = right ? (end - start) * 0.58 : Math.max(a.height, b.height) * 0.87;
+    // The recessed front and rear facades need a longer passage than side walls.
+    const reach = (building, plot) => Boolean(building.rotation % 2) === right
+      ? (right ? plot.width : plot.height) * 0.435 : 0.22;
+    const length = Math.max(reach(first, a), reach(second, b)) * 2;
+    const w = right ? length : (end - start) * 0.58,
+      d = right ? (end - start) * 0.58 : length;
     box(0x405a6a, x, 0.23, z, w, 0.46, d);
     for (const y of [0.075, 0.46]) box(granite, x, y, z, w + 0.03, 0.045, d + 0.03);
   }
