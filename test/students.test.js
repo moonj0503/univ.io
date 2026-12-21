@@ -132,3 +132,32 @@ test('linked halls share a door and a blocked front can be reached from the side
   assert.equal(brick.startDoor.recess, 0);
   assert.notEqual(brick.startDoor.x, 1);
 });
+
+test('cars use opposite lanes and follow the tangent around bends and both ends', () => {
+  const points = [[0,0],[1,0],[2,0],[2,1],[2,2]].map(([x,y]) => ({x,y,road:true}));
+  const routes = campus.vehicleRoutes(points, [], 0);
+  const directions = new Set();
+  const lanes = new Map();
+  let previous;
+  for (let ms = 0; ms < 18000; ms += 10) {
+    const car = campus.vehiclePositions(routes, ms)[0];
+    assert.ok(points.some(({x,y}) => x === Math.floor(car.x) && y === Math.floor(car.y)));
+    assert.ok(Math.abs(Math.hypot(car.dx, car.dy) - 1) < 1e-6);
+    if (previous) {
+      const step = Math.hypot(car.x-previous.x, car.y-previous.y);
+      assert.ok(step > .011 && step < .012);
+      assert.ok(previous.dx * car.dx + previous.dy * car.dy > .93);
+    }
+    if (car.x > 1 && car.x < 1.9) {
+      assert.equal(car.dy, 0);
+      lanes.set(Math.sign(car.dx),car.y);
+    }
+    if (car.y > 1 && car.y < 1.9) {
+      assert.equal(car.dx, 0);
+      directions.add(Math.sign(car.dy));
+    }
+    previous = car;
+  }
+  assert.equal(directions.size,2);
+  assert.ok(lanes.get(1) - lanes.get(-1) > .3);
+});

@@ -111,7 +111,7 @@ function doorAccess(form, isOpen) {
   return null;
 }
 
-export function campusWalks({ width, height }, owns, buildings, day, paving = []) {
+export function campusWalks({ width, height }, owns, buildings, day, paving = [], use3DDoors = false) {
   const blocked = new Set();
   const key = (x, y) => y * width + x;
   for (const building of buildings) {
@@ -136,6 +136,18 @@ export function campusWalks({ width, height }, owns, buildings, day, paving = []
     const { building } = form;
     const spec = buildingSpec(building);
     if (building.completeDay > day || (!destinations.has(building.type) && !spec.college)) return [];
+    // A linked 3D complex keeps the front door of each wing. Use one exposed
+    // entrance for the shared route, never the seam between the two wings.
+    if (use3DDoors && form.entry) {
+      const fronts = form.group.map(member => {
+        const { width, height } = buildingSpec(member);
+        return { x: member.x + width / 2, y: member.y + height, height, member };
+      }).sort((a, b) => b.y - a.y);
+      const front = fronts.find(p => isOpen(Math.floor(p.x), p.y)) ?? fronts[0];
+      const depth = front.member.exterior === 'stone' && front.member.type === 'main' ? 6.9 : 8.7;
+      form.entry = { id: front.member.id, x: front.x, width: .31, recess: 0,
+        y: front.y - Math.min(.48, front.height * (.5 - depth / 24)) };
+    }
     const access = form.entry ? doorAccess(form, isOpen) : { cell: entrance(building, spec, isOpen), approach: [] };
     return access?.cell ? [{ cell: key(access.cell.x, access.cell.y), approach: access.approach }] : [];
   });
@@ -217,40 +229,97 @@ export function intercampusShuttlePosition({ first, second }, campus, elapsed) {
   const local = phase - (campus === 1 ? 0 : secondStart);
   if (local < 0 || local >= 2 * leg.travel + shuttleStopTime) return null;
   const parked = local >= leg.travel && local < leg.travel + shuttleStopTime;
-  const distance = Math.max(0, local < leg.travel
-    ? (leg.travel - local) / shuttleTileTime
-    : (local - leg.travel - shuttleStopTime) / shuttleTileTime);
-  const index = Math.min(Math.floor(distance), Math.max(0, leg.points.length - 2));
-  const a = leg.points[index], b = leg.points[index + 1] ?? a;
-  const position = interpolateVehicle(a, b, distance - index, local >= leg.travel ? 1 : -1);
-  return { ...position, parked, shuttle: true, intercampus: true };
+  const path = roadPath(leg, leg.points);
+  const t = parked || !leg.travel ? 0 : local < leg.travel
+    ? (local - leg.travel) / (2 * leg.travel)
+    : (local - leg.travel - shuttleStopTime) / (2 * leg.travel);
+  return { ...onPath(path, t), parked, shuttle: true, intercampus: true };
 }
 
-function interpolateVehicle(a, b, fraction, direction) {
-  const dx = b.x - a.x, dy = b.y - a.y;
-  return { dx: Math.sign(dx) * direction, dy: Math.sign(dy) * direction,
-    x: a.x + dx * fraction, y: a.y + dy * fraction };
+// Cache a closed two-lane circuit for each route. Sample by distance rather
+// than tile index so bends and the longer driveway don't change the speed.
+const circuits = new WeakMap();
+function roadPath(route, points) {
+  if (circuits.has(route)) return circuits.get(route);
+  const samples = [];
+  let length = 0;
+  function add(x, y) {
+    const last = samples.at(-1);
+    if (last) {
+      const distance = Math.hypot(x - last.x, y - last.y);
+      if (distance < 1e-8) return;
+      length += distance;
+    }
+    samples.push({ x, y, length });
+  }
+  const lane = .16;
+  function unit(a, b) {
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    return { x: (b.x - a.x) / d, y: (b.y - a.y) / d };
+  }
+  function turn(p, v, start, end) {
+    for (let i = start; i <= end; i++) {
+      const a = i * Math.PI / 16;
+      const f = lane * Math.sin(a), r = lane * Math.cos(a);
+      add(p.x + v.x * f - v.y * r, p.y + v.y * f + v.x * r);
+    }
+  }
+  function bend(p, incoming, outgoing) {
+    const cross = incoming.x * outgoing.y - incoming.y * outgoing.x;
+    if (Math.abs(cross) < .001) return;
+    const offset = lane * cross / (1 + incoming.x * outgoing.x + incoming.y * outgoing.y);
+    const x = p.x - incoming.y * lane - incoming.x * offset;
+    const y = p.y + incoming.x * lane - incoming.y * offset;
+    const radius = .37 - offset;
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12;
+      add(x + radius * (outgoing.x * t*t - incoming.x * (1-t)**2),
+          y + radius * (outgoing.y * t*t - incoming.y * (1-t)**2));
+    }
+  }
+  if (points.length === 1) add(points[0].x, points[0].y);
+  else {
+    const back = unit(points[1], points[0]);
+    turn(points[0], back, 8, 16);
+    for (const line of [points, [...points].reverse()]) {
+      for (let i = 1; i < line.length - 1; i++) {
+        bend(line[i], unit(line[i-1], line[i]), unit(line[i], line[i+1]));
+      }
+      turn(line.at(-1), unit(line.at(-2), line.at(-1)), 0, line === points ? 16 : 8);
+    }
+  }
+  const path = { samples, length };
+  circuits.set(route, path);
+  return path;
+}
+
+function onPath({ samples, length }, t) {
+  if (!length) return { x: samples[0].x, y: samples[0].y, dx: 0, dy: 1 };
+  const distance = ((t % 1 + 1) % 1) * length;
+  let lo = 0, hi = samples.length - 1;
+  while (hi - lo > 1) {
+    const mid = (hi + lo) >> 1;
+    if (samples[mid].length <= distance) lo = mid;
+    else hi = mid;
+  }
+  const a = samples[lo], b = samples[hi];
+  const dx = (b.x - a.x) / (b.length - a.length), dy = (b.y - a.y) / (b.length - a.length);
+  return { x: a.x + dx * (distance - a.length), y: a.y + dy * (distance - a.length), dx, dy };
 }
 
 export function vehiclePositions(routes, elapsed) {
-  return routes.map(({ points, parking, shuttle }, id) => {
-    const stopAt = (index) => {
-      if (parking && index === 0) return { x: parking.x + 1.5, y: parking.y + .78 };
-      const { x, y } = points[index - Number(!!parking)];
-      return { x: x + .5, y: y + .5 };
-    };
-    const length = points.length - Number(!parking);
+  return routes.map((route, id) => {
+    const { points, parking, shuttle } = route;
+    let path = circuits.get(route);
+    if (!path) {
+      const centers = points.map(({x,y}) => ({x:x+.5, y:y+.5}));
+      if (parking) centers.unshift({ x: parking.x + 1.5, y: parking.y + .94 });
+      path = roadPath(route, centers);
+    }
     const pause = parking ? 1800 : 0;
-    const oneWay = length * 850;
-    const phase = (elapsed + id * 743) % (oneWay * 2 + pause);
-    const parked = phase < pause;
-    const progress = Math.max(0, (phase - pause) / 850);
-    const forward = progress < length;
-    const distance = forward ? progress : 2 * length - progress;
-    const segment = Math.min(length - 1, Math.floor(distance));
-    const fraction = distance - segment;
-    const a = stopAt(segment), b = stopAt(segment + 1);
-    return { id, parked, shuttle, ...interpolateVehicle(a, b, fraction, forward ? 1 : -1) };
+    const travel = path.length * shuttleTileTime;
+    const phase = (elapsed + id * 1350) % (travel + pause);
+    return { id, parked: phase < pause, shuttle, ...onPath(path, Math.max(0, phase - pause) / travel) };
   });
 }
 
@@ -322,12 +391,11 @@ const variation = (number) => (Math.sin(number * 12.9898 + 4.1414) * 43758.5453)
 const random = (number) => Math.abs(variation(number));
 const wallHeight = (building) => (['dorm', 'main'].includes(building.type) ? 49 : 38) + ((building.level ?? 1) - 1) * 10;
 const buildingOrder = (a, b) => a.x + a.y - b.x - b.y;
-const exteriorSeeds = { concrete: 11, glass: 23, brick: 37, green: 53, stone: 71 };
+const exteriorSeeds = { concrete: 11, glass: 23, brick: 37, stone: 71 };
 const facadeMaterials = {
   concrete: { width: .21, panes: ['#58646a', '#49555a'], canopy: '#c9c4b5' },
   glass: { width: .30, panes: ['#a5cedb', '#6e9ead'], canopy: '#86aab8' },
   brick: { width: .21, panes: ['#53565c', '#484950'], canopy: '#ead5bb' },
-  green: { width: .24, panes: ['#67736a', '#525d55'], canopy: '#b6ad85' },
   stone: { width: .20, panes: ['#626c72', '#4f575b'], canopy: '#d1be9d' },
 };
 
@@ -743,20 +811,6 @@ export function makeCampus(canvas, terrainCanvas = null) {
     const roofEdge = (level, z, tone, size = 1.6) => {
       for (const wall of level.walls) wallSurface(detail, wall, z - size, z, tone);
     };
-    const terrace = (rect, z, side, step) => {
-      const alongX = side === 'front';
-      const length = alongX ? rect.w : rect.h;
-      const count = Math.min(14, Math.max(2, Math.floor(length * (2 + variant.roof * .28))));
-      for (let index = 0; index < count; index++) {
-        const offset = .09 + index * (length - .18) / count;
-        const span = (length - .18) / count * .8;
-        const x = alongX ? rect.x + offset : rect.x + rect.w - .24;
-        const y = alongX ? rect.y + rect.h - .24 : rect.y + offset;
-        const w = alongX ? span : .15, h = alongX ? .15 : span;
-        detail(quad(x, y, w, h, z), (index + step) % 2 ? '#b7c382' : '#8aab60');
-        if (fine) detail(quad(x + w * .2, y + h * .22, w * .56, h * .53, z), '#6b874c');
-      }
-    };
 
     for (const wall of plan.walls) wallSurface(surface, wall, 0, 4, wall.side === 'front' ? '#c0b59d' : '#9d927e');
     flat(plan, 4, '#d4c7af');
@@ -786,19 +840,6 @@ export function makeCampus(canvas, terrainCanvas = null) {
         pitchedRoof(surface, detail, cross, eave + .6, 11 + cross.w * 2.8, roof, 'y', false, fine ? 3 : 0);
       }
       roofEdge(plan, 9, '#ce9d7968', .8);
-    } else if (style === 'green') {
-      const steps = Math.max(primary.w, primary.h) > 2.2 ? 3 : 2;
-      const side = variant.roof === 1 ? 'right' : 'front';
-      let rect = primary, level = plan, bottom = 4;
-      for (let step = 0; step < steps; step++) {
-        const top = 4 + (height - 4) * (step + 1) / steps;
-        floor(level, bottom, top, step ? '#78934f' : roof[0], step === 0);
-        roofEdge(level, top, '#d9d4af', 1.9);
-        for (const part of level.roofs) terrace(part, top, side, step);
-        rect = side === 'front' ? insetRect(rect, .07, .07, .055, .28) : insetRect(rect, .055, .28, .07, .07);
-        level = floorPlan([rect]);
-        bottom = top;
-      }
     } else if (style === 'stone') {
       const wings = height * .67;
       floor(plan, 4, wings, null, true);

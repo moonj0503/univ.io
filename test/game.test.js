@@ -284,7 +284,8 @@ test('paid exteriors charge by footprint and survive saving, with a free concret
   assert.equal(game.changeExterior(state, hall.id, 'unknown').ok, false);
   assert.deepEqual(state, before);
   assert.equal(game.changeExterior(state, hall.id, 'stone').ok, true);
-  assert.equal(game.changeExterior(state, office.id, 'green').ok, true);
+  assert.equal(game.changeExterior(state, office.id, 'green').ok, false);
+  assert.equal(game.changeExterior(state, office.id, 'brick').ok, true);
   assert.equal(state.cash, before.cash - 260);
   assert.equal(state.current.capital, before.current.capital + 260);
   const restored = game.readSave(JSON.stringify(state));
@@ -308,7 +309,7 @@ test('finished premium exteriors add small preference gains and matching styles 
   game.advanceDays(state, hall.completeDay);
   const baseline = structuredClone(state);
   assert.equal(game.studentPreference(state).exteriorCombo, 0);
-  for (const [style, points] of [['glass', .1], ['brick', .2], ['green', .2], ['stone', .3]]) {
+  for (const [style, points] of [['glass', .1], ['brick', .2], ['stone', .3]]) {
     assert.equal(game.changeExterior(state, hall.id, style).ok, true);
     assert.equal(game.studentPreference(state).exterior, points);
   }

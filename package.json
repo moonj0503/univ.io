@@ -6,5 +6,9 @@
     "start": "node serve.js",
     "build": "node build.js",
     "test": "node --test"
+  },
+  "dependencies": {
+    "esbuild": "^0.25.12",
+    "three": "^0.180.0"
   }
 }

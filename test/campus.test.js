@@ -93,7 +93,7 @@ test('exteriors have distinct geometry on both footprints and rendered roofs and
       assert.ok(marker.y < topOfRoof, exterior);
       assert.equal(map.structureAt(state, rect.left + marker.x, rect.top + marker.y), undefined, exterior);
     }
-    assert.equal(silhouettes.size, 5);
+    assert.equal(silhouettes.size, 4);
   }
 });
 

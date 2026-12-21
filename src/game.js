@@ -88,6 +88,7 @@ export function readSave(value) {
     for (const building of state.buildings) {
       if (building.type === 'hospital') building.footprintHeight ??= 2;
       building.conditionDay ??= Math.max(state.day, building.completeDay);
+      if (building.exterior === 'green') building.exterior = 'brick';
       if (Object.hasOwn(EXTERIORS, building.exterior) && FACILITIES[building.type].group !== 'landscape') continue;
       building.exterior = DEFAULT_EXTERIOR;
     }

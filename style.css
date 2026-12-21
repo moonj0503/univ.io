@@ -207,8 +207,6 @@ td summary { cursor: pointer; color: var(--brick-deep); font-size: .75rem; }
 .paving-decorations legend { padding: 0 8px 0 0; font-size: .85rem; font-weight: 700; }
 .paving-decorations .paving-tools { margin-top: 6px; }
 .paving-help { margin-top: 10px; color: var(--muted); font-size: .78rem; line-height: 1.5; }
-.selection-summary { margin-top: 13px; display: flex; justify-content: space-between; color: var(--muted); font-size: .73rem; }
-.selection-summary strong { color: var(--espresso); }
 .panel-list, .news, .facility-list { list-style: none; padding: 0; margin: 0; }
 .panel-list li, .stat-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid var(--edge); padding: 10px 0; font-size: .82rem; }
 .building-members small { display: block; margin-top: 4px; color: var(--muted); }
@@ -321,3 +319,131 @@ dialog::backdrop { background: #30241d80; }
   .two-cards { grid-template-columns: 1fr; }
   th, td { padding: 10px 12px; }
 }
+
+/* 개교 설정 */
+.setup-progress, .setup-banner, :is(.setup, .siting) :is(.navigation, .time, .top-metrics, #save-status, .map-actions),
+.setup .map-frame { display: none; }
+:is(.setup, .siting) .topbar {
+  display: flex; justify-content: space-between; min-height: 62px;
+  padding-inline: max(16px, (100% - 940px) / 2);
+}
+:is(.setup, .siting) .setup-progress { display: block; color: #e8d9c6; font-size: .8rem; }
+.setup .setup-progress span:first-child, .siting .setup-progress span:last-child { color: white; font-weight: 800; border-bottom: 2px solid #efa87e; padding-bottom: 4px; }
+.setup { background: #eee7da; }
+.setup .campus-layout {
+  display: block; max-width: 972px; margin: auto; padding: 24px 16px; height: auto; min-height: 0;
+}
+.setup .setup-banner { display: grid; }
+.setup-banner {
+  align-content: center; gap: 8px; position: relative; overflow: hidden;
+  min-height: 124px; background: #e3e9d9; padding: 22px 30px;
+  border: 1px solid #d3d6c3; border-bottom: none; border-radius: 18px 18px 0 0;
+}
+.setup-banner h1 { font-size: clamp(1.35rem, 3vw, 1.85rem); letter-spacing: -.055em; color: #233f34; }
+.setup-banner p { font-size: .88rem; color: #415949; line-height: 1.55; word-break: keep-all; }
+.setup-banner svg { position: absolute; bottom: 0; right: 0; width: 40%; }
+.setup .inspector { background: #fffcf6; padding: 24px 30px; border-radius: 0 0 18px 18px; overflow: visible; }
+.setup h2 { font-size: 1.05rem; margin-bottom: 12px; }
+.levels { display: grid; gap: 10px; grid-template-columns: repeat(3,1fr); margin-bottom: 24px; }
+.levels button, .college-picker button {
+  position: relative; background: #fffefa; border: 1px solid var(--edge); border-radius: 10px;
+  padding: 14px; color: var(--espresso); font-size: .92rem; text-align: left;
+}
+.levels span { display: block; font-size: 1.18rem; font-weight: 800; margin-top: 6px; }
+.levels small { color: var(--muted); }
+.levels button:hover, .college-picker button:hover:enabled { border-color: var(--sage); }
+.college-picker { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; }
+.college-picker strong { font-size: .92rem; }
+.college-picker small { font-size: .76rem; }
+:is(.levels,.college-picker) button::after {
+  content: ''; position: absolute; top: 13px; right: 12px; width: 17px; height: 17px;
+  border: 1px solid #cbbfac; border-radius: 5px; text-align: center; font: bold 13px/17px system-ui;
+}
+.levels button::after { border-radius: 50%; }
+:is(.levels,.college-picker) button[aria-pressed="true"] {
+  background: #eaf1e7; color: #244937; border-color: #38634d; box-shadow: inset 0 0 0 1px #38634d;
+}
+:is(.levels,.college-picker) button[aria-pressed="true"]::after { content: '✓'; color: white; background: #38634d; border-color: #38634d; }
+#choice-count { margin-left: 5px; font-size: .87rem; color: var(--brick-deep); }
+.setup-actions {
+  display: flex; align-items: center; gap: 10px; margin-top: 24px; border-top: 1px solid var(--edge);
+  padding-top: 18px; color: var(--muted); font-size: .85rem;
+}
+#choice-help { flex: 1; word-break: keep-all; }
+.setup-actions .primary { min-height: 46px; padding-inline: 24px; font-size: .93rem; }
+.siting .campus-layout { height: calc(100dvh - 62px); }
+.siting .map-footnote { bottom: 18px; }
+
+/* 운영 화면 */
+#save-status { white-space: nowrap; color: #c5dfbc; font-size: .72rem; letter-spacing: 0; }
+#save-status::before { content: '✓ '; }
+#save-status.failed { color: #ffb59e; }
+#save-status.failed::before { content: '! '; }
+.inspector { background: var(--paper); padding: clamp(15px, 1.5vw, 22px); }
+.inspector .panel-heading { gap: 6px; }
+.facility-list button:disabled { opacity: .75; background: #efe9df; }
+.facility-list button:disabled small { color: var(--brick-deep); }
+.speeds { border-radius: 10px; }
+.speeds button { min-height: 35px; min-width: 38px; border-radius: 6px; }
+.map-tools button { min-height: 40px; min-width: 39px; }
+.campus-switch button { min-height: 34px; }
+.tabs { scroll-snap-type: x proximity; }
+.tabs button { scroll-snap-align: start; min-height: 44px; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.college-picker,.levels) button { transition: background .14s, opacity .14s, border-color .14s; }
+  dialog[open] { animation: appear .16s ease-out; }
+  @keyframes appear { from { opacity: 0; transform: translateY(6px); } }
+}
+@media (max-width: 1100px) {
+  .map-stat { display: none; }
+  .topbar { grid-template-columns: auto 1fr auto; gap: 10px; padding-inline: 14px; }
+  .time { justify-content: center; gap: 8px; }
+  .top-metrics { gap: 10px; }
+}
+@media (max-width: 940px) {
+  .topbar { grid-template-columns: 1fr auto; padding-block: 9px; }
+  .time { grid-row: 2; grid-column: 1/-1; justify-content: space-between; }
+  .campus-layout { height: calc(100dvh - 166px); }
+  .map-tools { top: 16px; right: 12px; bottom: auto; }
+  .map-heading { left: 12px; top: 16px; }
+}
+@media (min-width: 691px) and (max-width: 800px) {
+  .map-tools { flex-direction: column; }
+  .map-heading { max-width: calc(100% - 92px); }
+}
+@media (max-width: 690px) {
+  .campus-layout, .siting .campus-layout { height: auto; }
+  .setup .campus-layout { padding: 12px 10px; }
+  .setup-banner, .setup .inspector { padding: 16px 14px; }
+  .setup-banner { min-height: 100px; }
+  .setup-banner svg { width: 34%; }
+  .setup-banner p { max-width: 66%; font-size: .76rem; }
+  .levels, .college-picker { gap: 6px; }
+  .levels button, .college-picker button { padding: 10px 8px; font-size: .8rem; }
+  .levels span { font-size: .94rem; }
+  .levels small, .college-picker small { font-size: .69rem; }
+  :is(.levels,.college-picker) button::after { top: 9px; right: 6px; width: 14px; height: 14px; line-height: 14px; }
+  .college-picker { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .setup-actions { position: sticky; bottom: 0; background: #fffcf6; margin-top: 12px; padding: 10px 0; flex-wrap: wrap; font-size: .75rem; }
+  .setup-actions .primary { padding-inline: 12px; font-size: .8rem; }
+  .setup-actions:has(.secondary) #choice-help { flex-basis: 100%; }
+  .game-date { flex-direction: column; align-items: flex-start; gap: 2px; font-size: .68rem; }
+  .brand { gap: 5px; flex-wrap: wrap; }
+  .map-tools { flex-direction: column; }
+  .map-actions { left: 8px; gap: 4px; bottom: 10px; }
+  .map-actions button { padding-inline: 9px; }
+  .map-heading { max-width: calc(100% - 85px); }
+  .map-footnote { left: 8px; bottom: 58px; }
+  .setup-progress { white-space: nowrap; }
+  .navigation { flex-direction: column-reverse; align-items: stretch; }
+  .session-actions { justify-content: flex-end; }
+  .tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; }
+  .tabs button { padding-inline: 0; }
+  .brand { font-size: .84rem; }
+  #save-status { flex-basis: 100%; }
+}
+
+#map-loading { position:absolute; inset:45% auto auto 50%; transform:translateX(-50%); padding:12px 18px; border-radius:12px; background:var(--paper); pointer-events:none; }
+#campus-map[data-renderer="3d"] { cursor:crosshair; }
+#campus-map[data-renderer="3d"].is-panning { cursor:grabbing; }
+.siting #campus-map[data-renderer="3d"] { cursor:crosshair; }

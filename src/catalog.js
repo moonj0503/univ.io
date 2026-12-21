@@ -24,9 +24,7 @@ export const EXTERIORS = {
     walls: ['#67889c', '#476675', '#a2bcc4'], roof: ['#8aa7b4', '#567a8c', '#7796a1'] },
   brick: { name: '벽돌형', shape: '긴 벽돌 본체 · 교차 박공과 돌출 현관', costPerTile: 20, preference: .2,
     walls: ['#aa6954', '#854f3d', '#c68b6b'], roof: ['#86483c', '#63342e', '#a06149'] },
-  green: { name: '녹화형', shape: '단마다 면적이 줄어드는 정원 테라스', costPerTile: 20, preference: .2,
-    walls: ['#c8c2a7', '#9a9b81', '#d5ceb3'], roof: ['#799051', '#49683d', '#6a7456'] },
-  stone: { name: '석조형', shape: '아치 현관 · 높은 탑과 낮은 날개 · 사면 경사지붕', costPerTile: 30, preference: .3,
+  stone: { name: '석조형', shape: '아치 현관 · 석재 외벽 · 사면 경사지붕', costPerTile: 30, preference: .3,
     walls: ['#dfd0b1', '#ac9a80', '#eee2c8'], roof: ['#5c5d66', '#3f414a', '#747782'] },
 };
 export const FACILITY_GROUPS = {

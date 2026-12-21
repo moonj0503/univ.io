@@ -5,7 +5,24 @@ import { campusNightLevel, campusSunsetLevel, campusWalks, intercampusShuttlePos
 const $ = (selector) => document.querySelector(selector);
 const canvas = $('#campus-map');
 const mapFrame = $('.map-frame');
-const map = makeCampus(canvas, document.createElement('canvas'));
+let map;
+let loadingMap = false;
+async function loadMap() {
+  loadingMap = true;
+  const status = $('#map-loading');
+  status.hidden = false;
+  try {
+    const { makeCampus3D } = await import('./campus-3d.js');
+    const context = canvas.getContext('webgl2', { antialias: true });
+    if (context) map = makeCampus3D(canvas, redrawCamera, context);
+  } catch (error) {
+    console.error('3D 지도 로드 실패', error);
+  }
+  if (!map) map = makeCampus(canvas, document.createElement('canvas'));
+  canvas.dataset.renderer = map.controls ? '3d' : '2d';
+  status.hidden = true;
+  drawMap();
+}
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const inspector = $('#inspector');
 const management = $('#management');
@@ -81,12 +98,24 @@ function load() {
   }
 }
 
-function save() {
+function save(automatic = false) {
   if (!state) return;
   try {
     localStorage.setItem(saveKey, JSON.stringify(state));
+    const status = $('#save-status');
+    status.hidden = false;
+    status.classList.remove('failed');
+    status.textContent = '저장됨';
+    status.title = '이 브라우저에 저장 · ' + new Date().toLocaleTimeString('ko-KR');
+    if (!automatic && !reducedMotion.matches) {
+      status.animate([{ opacity: .4, transform: 'scale(.9)' }, { opacity: 1, transform: 'scale(1)' }], 240);
+    }
   } catch {
-    toast('저장할 수 없음');
+    const status = $('#save-status');
+    if (!status.classList.contains('failed')) toast('저장할 수 없음');
+    status.hidden = false;
+    status.classList.add('failed');
+    status.title = status.textContent = '저장 실패';
   }
 }
 
@@ -213,19 +242,37 @@ function migrationDialog() {
     line('예산 차이', money(after - before)), () => game.selectDifficulty(state, difficulty), '난이도 확정', '');
 }
 
+function updateChoices() {
+  const full = choosing.size === 3;
+  for (const button of inspector.querySelectorAll('[data-action="choose"]')) {
+    const chosen = choosing.has(button.dataset.id);
+    button.setAttribute('aria-pressed', chosen);
+    button.disabled = full && !chosen;
+  }
+  for (const button of inspector.querySelectorAll('[data-action="difficulty"]')) {
+    button.setAttribute('aria-pressed', difficulty === button.dataset.id);
+  }
+  $('#choice-count').textContent = choosing.size + ' / 3';
+  $('#choice-help').textContent = full ? '다른 곳을 고르려면 선택한 단과대를 한 번 더 누르세요.' :
+    '단과대를 ' + (3 - choosing.size) + '곳 더 선택하세요.';
+  $('[data-action="place-main"]').disabled = !full;
+}
+
 function kickoffPanel() {
   const choiceList = Object.entries(COLLEGES).map(([id, college]) => `
     <button class="choice" data-action="choose" data-id="${id}" aria-pressed="${choosing.has(id)}">
       <strong>${college.name}</strong><small>${trackOf(college).name} · ${trackOf(college).focus}</small>
     </button>`).join('');
-  return panelHead('개교할 단과대를 고르세요', '세 곳을 선택한 뒤 본관 위치를 정하세요.', '신설 대학') +
-    difficultyPicker() + '<div class="college-picker">' + choiceList + '</div>' +
-    '<div class="selection-summary"><span>선택한 단과대</span><strong>' + choosing.size + ' / 3</strong></div>' +
-    '<div class="panel-actions">' + btn('본관 위치 정하기', 'place-main', '', 'primary', choosing.size !== 3) +
-    (previousGame ? btn('기존 대학으로 돌아가기', 'restore-game') : '') + '</div>' +
-    '<hr class="panel-divider">' +
-    '<ul class="panel-list"><li><span>준비 기간</span><strong>1년</strong></li><li><span>설립 자금</span><strong>' +
-    money(DIFFICULTIES[difficulty].cash) + '</strong></li></ul>';
+  const levels = Object.entries(DIFFICULTIES).map(([id, spec]) =>
+    '<button data-action="difficulty" data-id="' + id + '"><strong>' + spec.name +
+    '</strong><span>' + money(spec.cash) + '</span><small>연 금리 ' + rate(spec.interest * 100) + '</small></button>').join('');
+  return '<h2 id="level-title">난이도와 설립 자금</h2>' +
+    '<div class="levels" role="group" aria-labelledby="level-title">' + levels + '</div>' +
+    '<h2 id="college-title">개교할 단과대 <span id="choice-count"></span></h2>' +
+    '<div class="college-picker" role="group" aria-labelledby="college-title">' + choiceList + '</div>' +
+    '<div class="setup-actions"><span id="choice-help" role="status"></span>' +
+    (previousGame ? btn('기존 대학으로 돌아가기', 'restore-game') : '') +
+    btn('본관 위치 정하기 →', 'place-main', '', 'primary') + '</div>';
 }
 
 function overviewPanel() {
@@ -293,7 +340,8 @@ function placementPanel() {
   const result = point ? assessSite(point) : null;
   const coordinates = point ? (point.x + 1) + '열 ' + (point.y + 1) + '행' : '';
   if (!state) {
-    return panelHead('본관 위치를 정하세요', '지도에서 ' + gridLabel(spec) + ' 부지를 선택하세요. 본관은 무료로 완공된 상태에서 시작합니다.', '신설 대학') +
+    return panelHead('본관 위치를 정하세요', '지도에서 ' + gridLabel(spec) + ' 부지를 선택하세요. 본관은 무료로 완공된 상태에서 시작합니다.', '2단계 · ' + DIFFICULTIES[difficulty].name + ' · ' + money(DIFFICULTIES[difficulty].cash)) +
+      '<p>' + [...choosing].map(id => COLLEGES[id].name).join(' · ') + '</p>' +
       '<p class="notice" aria-live="polite">' + (result ? (result.ok ? '선택한 위치 · ' + coordinates : result.message) : '지도에서 원하는 위치를 클릭하세요.') + '</p>' +
       '<div class="panel-actions">' + btn('본관 배치 확정', 'begin', '', 'primary', !result?.ok) +
       '<button type="button" class="secondary back-button" data-action="cancel-build" aria-label="단과대 선택으로 돌아가기">←</button>' +
@@ -406,18 +454,19 @@ function buildingGroupPanel(group) {
     const { id, upgrade, maintenance } = building;
     const work = upgrade ?? maintenance;
     const status = upgrade ? 'Lv.' + upgrade.level + ' 개선 중' : maintenance ? '보수 중' : '운영 중';
-    const actions = game.nextMaintenance(state, building) ? btn('시설 보수', 'maintain', id) : '';
+    const actions = btn('이 동 외관 변경', 'exterior-single', id) +
+      (game.nextMaintenance(state, building) ? btn('시설 보수', 'maintain', id) : '');
     return '<li><div><strong>' + tileName(building) + ' · Lv.' + (building.level ?? 1) + '</strong>' +
-      '<small>' + status + (work ? ' · ' + calendar(work.completeDay) + ' 완료 예정' : '') + '</small></div>' +
+      '<small>' + EXTERIORS[building.exterior ?? DEFAULT_EXTERIOR].name + ' · ' + status + (work ? ' · ' + calendar(work.completeDay) + ' 완료 예정' : '') + '</small></div>' +
       (actions ? '<div class="building-member-actions">' + actions + '</div>' : '') + '</li>';
   }).join('');
   return panelHead(FACILITIES[first.type].name + ' · ' + group.length + '동') +
-    line('표시 외관', EXTERIORS[exterior].name + (mixed ? ' · 적용 재질 혼합' : '')) +
+    line('건물 외관', mixed ? '동별 외관 유지' : EXTERIORS[exterior].name) +
     (hospital ? line('월 예상 진료 수입', money(hospital.revenue)) + line('월 운영비 범위', operatingCostRange(hospital)) : '') +
     '<ul class="panel-list building-members">' + rows + '</ul>' +
     '<div class="panel-actions building-actions">' +
     btn('일괄 업그레이드', 'upgrade-group', first.id, 'primary', !quote.duration) +
-    btn('외관 변경', 'exterior', first.id) +
+    btn('전체 외관 변경', 'exterior', first.id) +
     btn('캠퍼스 현황', 'clear-selection') + '</div>' +
     (!quote.duration ? '<p class="notice">지금 업그레이드할 수 있는 동이 없습니다.</p>' : '');
 }
@@ -447,7 +496,7 @@ function routesForCampus(campus) {
   if (!state || !game.campusUnlocked(state, campus)) return { walks: [], traffic: [], shuttleLegs: new Map() };
   const buildings = game.campusBuildings(state, campus);
   const paving = game.pavingForCampus(state, campus);
-  const key = [landRevision(campus), pavingRevision(paving), ...buildings.map((building) =>
+  const key = [!!map?.controls, landRevision(campus), pavingRevision(paving), ...buildings.map((building) =>
     [building.id, building.type, building.x, building.y, building.exterior, building.footprintHeight,
       building.completeDay <= state.day].join(','))].join('|');
   const cached = walkCache.get(campus);
@@ -455,7 +504,7 @@ function routesForCampus(campus) {
   const shuttleLegs = new Map(buildings.filter((building) => game.shuttleStopStatus(state, building) === 'ready')
     .map((stop) => [stop.id, shuttleLeg(paving, stop)]));
   const entry = { key, shuttleLegs, walks: campusWalks(game.campusGrid(state, [], campus),
-    (x, y) => game.ownsCampusCell(state, x, y, campus), buildings, state.day, paving),
+    (x, y) => game.ownsCampusCell(state, x, y, campus), buildings, state.day, paving, !!map?.controls),
     traffic: vehicleRoutes(paving, buildings, state.day) };
   walkCache.set(campus, entry);
   return entry;
@@ -508,7 +557,8 @@ function animateCampus(timestamp) {
 }
 
 function drawMap() {
-  if (currentTab !== 'campus') return;
+  if (currentTab !== 'campus' || (!state && !placement)) return;
+  if (!map) { if (!loadingMap) loadMap(); return; }
   const point = hover ?? placement?.point;
   const preview = placement && point ? {
     ...point, type: placement.type, ok: assessSite(point).ok,
@@ -534,14 +584,20 @@ function drawMap() {
     parcels: parcels.map((parcel) => ({ ...parcel, size: CAMPUS_EXPANSION.size, selected: expansion.has(parcelKey(parcel)) })),
     selectedIds: selection?.map(({ id }) => id) ?? [], preview, paving, pavingPreview,
     landRevision: landRevision(campus) + '/' + pavingRevision(paving),
-    cursor: !preview && !pavingEdit && canvas === document.activeElement ? keyboardCell : null, zoom, pan,
+    cursor: !preview && !pavingEdit && canvas.matches(':focus-visible') ? keyboardCell : null, zoom, pan,
   };
-  mapScene = { campus: state ? { day: state.day, buildings } : null, campusId: campus, options,
+  if (map.controls) {
+    options.sceneRevision = map.sceneKey(buildings, state?.day ?? 0, options);
+    options.overlayRevision = options.sceneRevision +
+      JSON.stringify([preview, pavingPreview, options.parcels, options.selectedIds, options.cursor]);
+  }
+  mapScene = { campus: state ? { day: state.day, buildings } : null, campusId: campus, options, groups, selection,
     routes: maps[campus - 1].walks, count: counts[campus - 1], traffic: maps[campus - 1].traffic, shuttles };
   lightingButton.setAttribute('aria-pressed', lightingEnabled);
   paintMap();
   syncCampusAnimation();
-  $('#zoom-reset').textContent = decimal.format(zoom) + '×';
+  $('#zoom-reset').textContent = decimal.format(map.controls?.scale ?? zoom) + '×';
+  $('#view-season').textContent = map.controls ? canvas.dataset.season + ' · ' + (matchMedia('(pointer: coarse)').matches ? '두 손가락 회전·확대' : '좌클릭 드래그 이동 · 우클릭 회전') : '기본 지도';
   drawParcelMarkers(parcels);
   const markers = $('#markers');
   if (placement || expansion || pavingEdit) {
@@ -566,6 +622,20 @@ function drawMap() {
     }).join(''));
     markers.dataset.signature = signature;
   }
+  positionMarkers(groups, selection);
+}
+
+// Camera gestures don't change paths, construction quotes or the campus simulation.
+function redrawCamera() {
+  if (!mapScene || currentTab !== 'campus' || (!state && !placement)) return;
+  paintMap();
+  $('#zoom-reset').textContent = decimal.format(map.controls.scale) + '×';
+  if (expansion) drawParcelMarkers(mapScene.options.parcels);
+  else if (!placement && !pavingEdit) positionMarkers(mapScene.groups, mapScene.selection);
+}
+
+function positionMarkers(groups, selection) {
+  const markers = $('#markers');
   for (const [i, marker] of Array.from(markers.children).entries()) {
     const group = groups[i];
     const location = map.groupMarker(group, state.day);
@@ -601,6 +671,10 @@ function renderCampus() {
   const markup = placement ? placementPanel() : !state ? kickoffPanel() : pavingEdit ? pavingPanel() : expansion ? expansionPanel() : buildMenu ? facilityMenu() :
     group.length > 1 ? buildingGroupPanel(group) : building ? buildingPanel(building) : overviewPanel();
   updateMarkup(inspector, markup);
+  if (!state && !placement) {
+    updateChoices();
+    return;
+  }
   $('#build-button').disabled = !state || !!expansion;
   $('#pave-button').disabled = !state;
   $('#expand-button').disabled = !state || !!expansion || !game.availableParcels(state, activeCampus).length;
@@ -619,7 +693,8 @@ function renderCampus() {
   hint.hidden = !!state && !placement && !expansion && !pavingEdit;
   hint.textContent = expansion ? '＋ 표시가 있는 부지를 선택하세요.' :
     pavingEdit ? '지도에서 편집할 칸이나 구간을 선택하세요.' :
-      placement ? '빈 격자를 클릭해 위치를 선택하세요.' : '단과대 세 곳을 고르면 본관 위치를 정할 수 있어요.';
+      placement?.point ? (assessSite(placement.point).ok ? '위치를 선택했습니다. 다른 칸을 눌러 바꿀 수 있어요.' : assessSite(placement.point).message) :
+        '빈 격자를 눌러 위치를 선택하세요.';
   drawMap();
 }
 
@@ -845,6 +920,8 @@ const pages = { colleges: collegesPage, finance: financePage, admissions: admiss
   performance: performancePage, rankings: rankingsPage };
 
 function render() {
+  document.body.classList.toggle('setup', !state && !placement);
+  document.body.classList.toggle('siting', !state && !!placement);
   renderHeader();
   $('#campus').hidden = currentTab !== 'campus';
   management.hidden = currentTab === 'campus';
@@ -924,14 +1001,16 @@ function input(label, id, value, max, min = 0) {
     '" min="' + min + '"' + maximum + ' step="1" required></label>';
 }
 
-function exteriorDialog(id) {
-  const [building, ...others] = game.buildingGroup(state, Number(id));
+function exteriorDialog(id, single = false) {
+  const members = game.buildingGroup(state, Number(id));
+  const [building, ...others] = single ? members.filter(b => b.id === Number(id)) : members;
   if (!game.canChangeExterior(state, building)) return;
   const { exterior: current, mixed } = game.buildingExteriorSummary([building, ...others]);
   const quotes = new Map();
   const options = Object.entries(EXTERIORS).map(([style, spec]) => {
     const active = style === current;
-    const quote = game.groupExteriorQuote(state, building.id, style);
+    const quote = single ? { members: [building], cost: game.exteriorChangeCost(building, style) }
+      : game.groupExteriorQuote(state, building.id, style);
     quotes.set(style, quote);
     const changeCount = quote.members.filter(({ exterior }) => exterior !== style).length;
     const costLabel = changeCount ? (others.length ? changeCount + '동 변경 · ' : '') +
@@ -943,11 +1022,11 @@ function exteriorDialog(id) {
       costLabel + ' · 동당 선호도 ' +
       (spec.preference ? '+' : '') + points(spec.preference) + '</small></span></label>';
   }).join('');
-  showDialog(FACILITIES[building.type].name + (others.length ? ' · ' + (1 + others.length) + '동' : '') + ' 외관 변경',
-    (mixed ? '<p>현재 지도에는 ' + EXTERIORS[current].name + '이 표시됩니다. 적용하면 연결된 동의 재질이 통일됩니다.</p>' : '') +
+  showDialog((single ? tileName(building) : FACILITIES[building.type].name) + (others.length ? ' · ' + (1 + others.length) + '동 전체' : '') + ' 외관 변경',
+    (single ? '<p>선택한 한 동만 변경합니다.</p>' : mixed ? '<p>연결된 모든 동에 같은 외관을 적용합니다.</p>' : '') +
     '<p>외관은 즉시 바뀌며, 선호도는 다음 입시의 등록 확률에 반영됩니다. 같은 유료 외관을 적용한 건물은 두 번째 동부터 동당 +' +
     points(EXTERIOR_COMBO_POINTS) + ' 콤보를 받습니다.</p>' + options,
-    (form) => game.changeGroupExterior(state, building.id, quotes.get(form.get('exterior'))), '적용');
+    (form) => single ? game.changeExterior(state, building.id, form.get('exterior')) : game.changeGroupExterior(state, building.id, quotes.get(form.get('exterior'))), '적용');
 }
 
 function upgradeDialog(id) {
@@ -1155,6 +1234,7 @@ function resetCampusView(campus) {
   keyboardCell = { x: 0, y: 0 };
   zoom = 1;
   pan = { x: 0, y: 0 };
+  map?.controls?.reset();
 }
 
 function handleAction(action, id) {
@@ -1162,16 +1242,17 @@ function handleAction(action, id) {
     case 'difficulty':
       if (!state || state.migration) difficulty = id;
       if (state?.migration) return migrationDialog();
+      if (!state && !placement) return updateChoices();
       break;
     case 'choose':
       if (choosing.has(id)) choosing.delete(id);
       else if (choosing.size < 3) choosing.add(id);
-      else toast('선택한 단과대 중 한 곳을 해제해 주세요.');
-      break;
+      return updateChoices();
     case 'place-main':
       if (state || choosing.size !== 3) return;
       placement = { type: 'main', point: null };
       render();
+      window.scrollTo(0, 0);
       canvas.focus({ preventScroll: true });
       return;
     case 'begin':
@@ -1236,6 +1317,11 @@ function handleAction(action, id) {
       buildMenu = false;
       placement = null;
       hover = null;
+      if (!state) {
+        render();
+        $('[data-action="place-main"]').focus();
+        return;
+      }
       break;
     case 'facility':
       placement = { type: id, point: null };
@@ -1288,6 +1374,7 @@ function handleAction(action, id) {
       selected = null;
       zoom = 1;
       pan = { x: 0, y: 0 };
+      map?.controls?.reset();
       break;
     case 'toggle-parcel':
       if (!expansion || !game.availableParcels(state, activeCampus).some((parcel) => parcelKey(parcel) === id)) return;
@@ -1302,6 +1389,7 @@ function handleAction(action, id) {
       expansion = null;
       zoom = 1;
       pan = { x: 0, y: 0 };
+      map?.controls?.reset();
       save();
       break;
     }
@@ -1309,6 +1397,7 @@ function handleAction(action, id) {
     case 'upgrade': upgradeDialog(id); return;
     case 'upgrade-group': groupUpgradeDialog(Number(id)); return;
     case 'maintain': maintenanceDialog(id); return;
+    case 'exterior-single': exteriorDialog(id, true); return;
     case 'exterior': exteriorDialog(id); return;
     case 'budget': budgetDialog(id); return;
     case 'support-budget': budgetDialog(id); return;
@@ -1368,13 +1457,14 @@ dialog.addEventListener('submit', (event) => {
 
 $('#build-button').addEventListener('click', () => handleAction('build'));
 function changeZoom(value, anchor = { x: 0, y: 0 }) {
+  if (map?.controls) return map.controls.zoom(value / zoom);
   const next = Math.max(.55, Math.min(2.8, value));
   pan = zoomPan(pan, anchor, next / zoom);
   zoom = next;
   drawMap();
 }
 $('#zoom-out').addEventListener('click', () => changeZoom(zoom / 1.2));
-$('#zoom-reset').addEventListener('click', () => { zoom = 1; pan = { x: 0, y: 0 }; drawMap(); });
+$('#zoom-reset').addEventListener('click', () => { map?.controls?.reset(); zoom = 1; pan = { x: 0, y: 0 }; drawMap(); });
 $('#zoom-in').addEventListener('click', () => changeZoom(zoom * 1.2));
 mapFrame.addEventListener('wheel', (event) => {
   event.preventDefault();
@@ -1382,13 +1472,14 @@ mapFrame.addEventListener('wheel', (event) => {
   const rect = canvas.getBoundingClientRect();
   const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1);
   const step = Math.exp(-Math.max(-100, Math.min(100, delta)) * .00076);
+  if (map?.controls) return map.controls.zoom(step, event.clientX, event.clientY);
   changeZoom(zoom * step, {
     x: event.clientX - rect.left - rect.width / 2,
     y: event.clientY - rect.top - rect.height / 2,
   });
 }, { passive: false });
 mapFrame.addEventListener('pointerdown', (event) => {
-  if (event.button !== 1) return;
+  if (map?.controls || event.button !== 1) return;
   event.preventDefault();
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   mapFrame.setPointerCapture(event.pointerId);
@@ -1403,7 +1494,7 @@ mapFrame.addEventListener('pointermove', (event) => {
   }
 });
 canvas.addEventListener('pointermove', (event) => {
-  if (drag || (!placement && !pavingEdit)) return;
+  if (!map || map.controls?.moving || event.pointerType === 'touch' || drag || (!placement && !pavingEdit)) return;
   const cell = map.cell(event.clientX, event.clientY);
   if (hover?.x === cell.x && hover?.y === cell.y) return;
   hover = cell;
@@ -1425,7 +1516,7 @@ canvas.addEventListener('pointerleave', () => {
   drawMap();
 });
 canvas.addEventListener('click', (event) => {
-  if (event.button === 0) chooseCell(map.cell(event.clientX, event.clientY), true, event);
+  if (map && event.button === 0) chooseCell(map.cell(event.clientX, event.clientY), true, event);
 });
 canvas.addEventListener('focus', drawMap);
 canvas.addEventListener('blur', drawMap);
@@ -1459,7 +1550,7 @@ function advanceGameClock(now) {
   if (!days) return;
   elapsed %= gameDayMs;
   game.advanceDays(state, days);
-  save();
+  save(true);
   render();
   if (state.reviewPending) reviewDialog();
 }

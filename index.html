@@ -10,7 +10,8 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">▥</span><strong>대학교 키우기</strong></div>
+    <div class="brand"><svg class="brand-mark" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 13 16 6l11 7H5Zm3 3v7m5-7v7m6-7v7m5-7v7M5 26h22"/></svg><strong>대학교 키우기</strong><span id="save-status" hidden></span></div>
+    <span class="setup-progress"><span>대학 설정</span>　›　<span>본관 배치</span></span>
     <div class="time">
       <span class="game-date"><span id="year">개교 준비</span><span id="date">3월 1일</span></span>
       <div class="speeds" aria-label="진행 속도">
@@ -51,11 +52,37 @@
   </nav>
   <main>
     <section id="campus" aria-label="캠퍼스" class="campus-layout">
+      <header class="setup-banner">
+        <h1>나만의 대학을 설립하세요</h1>
+        <p>1년 동안 개교를 준비하고, 100년 안에 전국 3위에 도전하세요.</p>
+        <svg viewBox="0 0 380 120" aria-hidden="true">
+          <defs>
+            <pattern id="windows" width="19" height="23" patternUnits="userSpaceOnUse">
+              <path fill="#ffe7bc" d="M4 4h11v16H4z"/><path fill="#425752" d="M5 5h9v13H5z"/>
+              <path stroke="#ffe7bc" d="M5 10h9M9.5 5v13"/>
+            </pattern>
+            <g id="tree"><ellipse rx="14" ry="23" fill="#62816a"/><path d="M0 32V-8m0 19-7-8m7 2 6-8" fill="none" stroke="#304e44" stroke-width="2"/></g>
+          </defs>
+          <circle cx="273" cy="64" r="46" fill="#f5c37b"/>
+          <path fill="#bed0b2" d="M0 120Q48 48 126 91T299 70Q347 42 380 76V120Z"/>
+          <path fill="#ba6348" d="M78 69h228v50H78z"/><path fill="url(#windows)" d="M78 69h228v46H78z"/>
+          <path fill="#364e48" d="M67 69 84 53h216l17 16zM169 41l21-24 21 24z"/>
+          <path fill="#a34633" d="M173 41h34v32h-34zM190 21V2l19 5-17 5v9z"/>
+          <circle cx="190" cy="51" r="8" fill="#ffefcd"/><path stroke="#364e48" d="M190 45v6l4 2" fill="none"/>
+          <path fill="#803e32" d="M149 79h82v39h-82z"/><path fill="#324944" d="M180 116V98a10 10 0 0 1 20 0v18z"/>
+          <path fill="#ffe8bf" d="M138 80 190 57l52 23zM151 82h8v32h-8zm16 0h8v32h-8zm38 0h8v32h-8zm16 0h8v32h-8zM143 114h94v6h-94z"/>
+          <path fill="#c37c57" d="m158 76 32-14 32 14z"/>
+          <use href="#tree" x="58" y="89"/><use href="#tree" x="91" y="99"/><use href="#tree" x="318" y="82"/><use href="#tree" x="345" y="99"/>
+          <path fill="#395b49" d="M0 120q56-27 142 0zm238 0q70-29 142-9v9z"/>
+        </svg>
+      </header>
       <div class="map-frame">
         <canvas id="campus-map" tabindex="0" aria-label="12×8 캠퍼스 지도. 방향키로 이동하고 Enter로 선택합니다."></canvas>
+        <div id="map-loading" role="status" hidden>캠퍼스 준비 중…</div>
         <div class="map-heading">
           <div class="map-heading-title"><span class="map-mark" aria-hidden="true"><i></i><i></i><i></i></span><h1>캠퍼스</h1></div>
           <span id="map-context">개교 준비 · 12×8 격자</span>
+          <span id="view-season"></span>
           <div id="campus-switch" class="campus-switch" role="group" aria-label="지도 선택" hidden>
             <button type="button" class="secondary" data-action="switch-campus" data-id="1" aria-pressed="true">제1캠퍼스</button>
             <button id="second-campus" type="button" class="secondary" data-action="switch-campus" data-id="2" aria-pressed="false" disabled>제2캠퍼스</button>
