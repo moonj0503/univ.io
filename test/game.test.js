@@ -39,6 +39,27 @@ test('building groups follow completed shared edges across turns and stay within
   for (const id of [5, 6, 7]) assert.deepEqual(game.buildingGroup(state, id).map((member) => member.id), [id]);
 });
 
+test('upgrading just one mixed-level wing leaves its connected neighbor unchanged', () => {
+  const state = newGame();
+  game.mainBuilding(state).level = 3;
+  const [first, second] = game.startBatchConstruction(state, 'administration', [{ x: 0, y: 0 }, { x: 2, y: 0 }]).buildings;
+  game.advanceDays(state, first.completeDay);
+  first.level = 2;
+  const neighbor = structuredClone(first);
+  const { cost, duration } = game.nextUpgrade(state, second);
+  const { cash, current: { capital } } = state;
+  assert.ok(game.startUpgrade(state, second.id).ok);
+  assert.equal(state.cash, cash - cost);
+  assert.equal(state.current.capital, capital + cost);
+  assert.deepEqual(first, neighbor);
+  assert.equal(game.groupUpgradeQuote(state, first.id).cost, game.nextUpgrade(state, first).cost);
+  const loaded = game.readSave(JSON.stringify(state));
+  game.advanceDays(loaded, duration);
+  const group = game.buildingGroup(loaded, second.id);
+  assert.deepEqual(group[0], neighbor);
+  assert.deepEqual(group.map(b => b.level), [2, 2]);
+});
+
 test('group upgrades quote mixed levels, skip blocked members and start the affordable batch atomically', () => {
   const state = newGame();
   game.mainBuilding(state).level = 3;
@@ -1011,7 +1032,7 @@ test('tuition changes student preference and next admission registration chances
   assert.equal(game.editTuition(cheaper, 37).ok, true);
   assert.equal(game.editTuition(costlier, 77).ok, true);
 
-  for (const [state, effect] of [[cheaper, 5], [standard, 0], [costlier, -5]]) {
+  for (const [state, effect] of [[cheaper, 10], [standard, 0], [costlier, -10]]) {
     assert.equal(game.studentPreference(state).tuition, effect);
     assert.equal(game.studentPreference(state, state.colleges[0]).tuition, effect);
     toOpening(state);
@@ -1357,4 +1378,86 @@ test('batch hospital wings can attach to earlier sites on the second campus', ()
   assert.ok(result.ok);
   assert.equal(game.campusBuildings(state, 2).length, 3);
   assert.equal(game.campusBuildings(state, 1).length, 1);
+});
+
+test('only consecutive first places unlock the world table and later losses keep it available', () => {
+  const state = newGame();
+  const progress = () => game.worldRankingProgress(state);
+  assert.deepEqual(progress(), { streak: 0, unlockedYear: null });
+  for (const [year, rank] of [[1, 1], [2, 1], [3, 2], [4, 1], [6, 1], [7, 1]]) {
+    state.reports.push({ year, rank });
+    assert.deepEqual(game.worldRankingRows(state), []);
+  }
+  assert.deepEqual(progress(), { streak: 2, unlockedYear: null });
+  state.reports.push({ year: 8, rank: 1 }, { year: 9, rank: 2 });
+  assert.deepEqual(progress(), { streak: 0, unlockedYear: 8 });
+});
+
+test('the third annual title unlocks world standings immediately and once across saves', () => {
+  const state = game.createGame(['engineering', 'science', 'business'], 9876, { x: 10, y: 6 }, 'easy');
+  state.cash = 100000;
+  game.mainBuilding(state).level = 5;
+  for (const x of [0, 2, 4, 6, 8]) game.startBuilding(state, 'engineering', x, 0).building.level = 5;
+  state.campaignYear = 7;
+  while (game.gameDate(state.day + 2).year !== 2035 || game.gameDate(state.day + 2).month !== 3) state.day++;
+  state.reports = [5, 6].map(year => ({ year, score: 99, scores: { education: 99, research: 99, employment: 99 },
+    publications: 150, graduates: 100, colleges: [] }));
+  state.colleges[0].annualPublications = 180;
+  state.colleges[0].cohorts.push({ count: 100, years: 3, months: 1, components: { study: 60 } });
+  const live = game.readSave(JSON.stringify(state));
+  assert.deepEqual(game.worldRankingProgress(live), { streak: 2, unlockedYear: null });
+  game.advanceDays(live, 1);
+  assert.equal(game.currentRank(live), 1);
+  assert.equal(game.worldRankingProgress(live).unlockedYear, 7);
+  assert.equal(live.news[0].title, '세계 대학평가 해금');
+  const before = structuredClone(live);
+  const rows = game.worldRankingRows(live);
+  assert.equal(rows.length, 100);
+  assert.equal(new Set(rows.map(row => row.id)).size, 100);
+  assert.ok(rows.every((row, i) => row.change === null && row.rank === i + 1 && (!i || row.score <= rows[i - 1].score)));
+  const debut = rows.find(row => row.id === 'player');
+  assert.equal(debut.domesticScore, live.reports.at(-1).score);
+  assert.ok(debut.rank >= 28 && debut.rank <= 33);
+  assert.equal(debut.reputation, 8);
+  assert.deepEqual(live, before);
+  const restored = game.readSave(JSON.stringify(live));
+  assert.deepEqual(game.worldRankingRows(restored), rows);
+  game.advanceDays(restored, 366);
+  assert.ok(game.currentRank(restored) > 1);
+  const player = game.worldRankingRows(restored).find(row => row.id === 'player');
+  assert.equal(player.change, rows.find(row => row.id === 'player').rank - player.rank);
+  assert.equal(restored.news.filter(entry => entry.title === '세계 대학평가 해금').length, 1);
+  assert.equal(game.worldRankingProgress(game.readSave(JSON.stringify(restored))).unlockedYear, 7);
+});
+
+test('annual research assessment requires more sustained output for a perfect score', () => {
+  assert.equal(game.researchScore(0), 12);
+  assert.equal(game.researchScore(107), 71);
+  assert.equal(game.researchScore(159), 99);
+  assert.equal(game.researchScore(160), 100);
+});
+
+test('world debut is near 30th across seasons and strong domestic results can reach first', () => {
+  for (const score of [93, 96, 99.67]) {
+    for (let year = 3; year <= 100; year++) {
+      const state = newGame();
+      state.reports = [year - 2, year - 1, year].map(year =>
+        ({ year, rank: 1, rankings: [{ rank: 1, score, id: 'player' }] }));
+      const player = game.worldRankingRows(state).find(r => r.id === 'player');
+      assert.ok(player.rank >= 28 && player.rank <= 35, [year, score, player.rank].join('/'));
+    }
+  }
+  const state = newGame();
+  const addYear = (year, rank) => state.reports.push({ year, rank, rankings: [1, 2, 3, 4].map(place =>
+    ({ rank: place, id: place === rank ? 'player' : 'rival-' + place, score: 99.67 - (place - 1) })) });
+  const player = () => game.worldRankingRows(state).find(entry => entry.id === 'player');
+  for (let year = 1; year <= 16; year++) addYear(year, 1);
+  assert.equal(player().reputation, 20);
+  assert.equal(player().rank, 1);
+  addYear(17, 2);
+  addYear(18, 3);
+  addYear(19, 4);
+  assert.equal(player().reputation, 19.25);
+  for (let year = 20; year <= 31; year++) addYear(year, 4);
+  assert.equal(player().reputation, 8);
 });

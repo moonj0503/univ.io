@@ -72,6 +72,8 @@ strong, .number { font-variant-numeric: tabular-nums; }
 .tabs button:hover:not(:disabled) { color: var(--brick-deep); }
 .session-actions { position: relative; display: flex; align-items: center; gap: 4px; }
 .session-actions .text-button { white-space: nowrap; }
+#sound { display: grid; place-items: center; min-width: 38px; padding: 6px; }
+#sound[aria-pressed="true"] .silent, #sound[aria-pressed="false"] .waves { display: none; }
 #inbox { display: inline-flex; align-items: center; gap: 5px; }
 #unread, .news-new {
   display: inline-block; border-radius: 12px; padding: 2px 6px; font-size: .68rem;
@@ -237,6 +239,11 @@ progress { height: 7px; flex: 1; width: 100%; accent-color: var(--brick); }
 .management { padding: 34px clamp(20px, 5vw, 70px); max-width: 1500px; margin: 0 auto; }
 .page-title { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 23px; }
 .page-title h1 { font-size: clamp(1.55rem, 3vw, 2.25rem); margin-bottom: 6px; }
+.world-access .stat-row {
+  padding: 12px 16px; background: var(--paper); border: 1px solid var(--edge); border-radius: 10px;
+}
+.world-access .stat-row > span:first-child { color: var(--espresso); font-weight: 700; line-height: 1.55; }
+.world-access strong { flex-shrink: 0; color: var(--brick-deep); }
 .table-shell, .card {
   border: 1px solid var(--edge); border-radius: 10px; background: var(--paper); overflow: hidden;
 }

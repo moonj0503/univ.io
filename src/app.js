@@ -1,5 +1,6 @@
 import { buildingSpec, DIFFICULTIES, TRACKS, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_GROUPS, LIBRARY_EFFECT, PAVING, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, UNIVERSITY_COUNT, VENTURES } from './catalog.js';
 import * as game from './game.js';
+import { createSound } from './sound.js';
 import { campusNightLevel, campusSunsetLevel, campusWalks, intercampusShuttlePosition, makeCampus, shuttleLeg, studentDistribution, studentPositions, vehiclePositions, vehicleRoutes, zoomPan } from './campus.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -30,6 +31,33 @@ const dialog = $('#dialog');
 const saveKey = 'univ-io-v1';
 const lightingKey = 'univ-io-day-night';
 const lightingButton = $('#day-night');
+const soundButton = $('#sound');
+const sound = createSound(window.AudioContext ?? window.webkitAudioContext);
+const soundKey = 'univ-io-sound';
+let soundEnabled = true;
+try { soundEnabled = localStorage.getItem(soundKey) !== 'off'; } catch {}
+
+function showSoundSetting() {
+  soundButton.setAttribute('aria-pressed', String(soundEnabled));
+  soundButton.title = soundEnabled ? '효과음 끄기' : '효과음 켜기';
+}
+showSoundSetting();
+soundButton.addEventListener('click', () => {
+  soundEnabled = !soundEnabled;
+  showSoundSetting();
+  try { localStorage.setItem(soundKey, soundEnabled ? 'on' : 'off'); } catch {}
+  if (soundEnabled) {
+    sound.unlock();
+    sound.play('confirm');
+  } else sound.mute();
+});
+document.addEventListener('click', event => {
+  if (soundEnabled && !soundButton.contains(event.target)) sound.unlock();
+}, true);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) sound.mute();
+  else if (soundEnabled) sound.unlock();
+});
 const gameDayMs = 1000;
 const integer = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 });
@@ -55,6 +83,7 @@ const perStudent = value => decimal.format(value) + '만 원';
 const trackOf = spec => TRACKS[spec.track];
 let previousGame = null;
 let currentTab = 'campus';
+let showWorldRankings = false;
 let activeCampus = 1;
 let speed = 0;
 let elapsed = 0;
@@ -152,8 +181,12 @@ function renderInbox() {
   hideNewsAlert();
   const added = messages.indexOf(lastNews);
   lastNews = messages[0];
-  if (!lastNews || !unread || state.reviewPending) return;
+  if (!lastNews || !unread) return;
   const count = added < 0 ? unread : added;
+  const recent = messages.slice(0, count);
+  const cue = ['report', 'finance', 'admission', 'construction'].find(kind => recent.some(entry => entry.kind === kind));
+  if (!document.hidden) sound.play(cue ?? 'confirm', true);
+  if (state.reviewPending) return;
   const alert = $('#news-alert');
   alert.textContent = lastNews.title + (count > 1 ? ' 외 ' + (count - 1) + '건' : '');
   alert.hidden = false;
@@ -513,14 +546,17 @@ function buildingGroupPanel(group) {
   const [first] = group;
   const landscape = FACILITIES[first.type].group === 'landscape';
   const quote = game.groupUpgradeQuote(state, first.id);
+  const mixedLevels = group.some(member => (member.level ?? 1) !== (first.level ?? 1));
   const { exterior, mixed } = game.buildingExteriorSummary(group);
   const hospital = first.type === 'hospital' ? game.ventureProjection(state, 'hospital') : null;
   const rows = group.map((building) => {
     const { id, upgrade, maintenance } = building;
     const work = upgrade ?? maintenance;
     const status = upgrade ? 'Lv.' + upgrade.level + ' 개선 중' : maintenance ? '보수 중' : '운영 중';
-    const actions = (landscape ? (game.nextUpgrade(state, building) ? btn('업그레이드', 'upgrade', id) : '') :
-      btn('이 동 외관 변경', 'exterior-single', id)) + btn(landscape ? '이 구역 철거' : '이 동 철거', 'demolish', id) +
+    const next = (landscape || mixedLevels) && game.nextUpgrade(state, building);
+    const actions = (next ? btn(landscape ? '업그레이드' : '이 동 업그레이드', 'upgrade', id) : '') +
+      (landscape ? '' : btn('이 동 외관 변경', 'exterior-single', id)) +
+      btn(landscape ? '이 구역 철거' : '이 동 철거', 'demolish', id) +
       (game.nextMaintenance(state, building) ? btn('시설 보수', 'maintain', id) : '');
     return '<li><div><strong>' + tileName(building) + ' · Lv.' + (building.level ?? 1) + '</strong>' +
       '<small>' + (landscape ? facilityEffect(building, state.day) : EXTERIORS[building.exterior ?? DEFAULT_EXTERIOR].name) + ' · ' + status + (work ? ' · ' + calendar(work.completeDay) + ' 완료 예정' : '') + '</small>' + maintenanceDetails(building, true) + '</div>' +
@@ -955,8 +991,36 @@ function performancePage() {
           number(report.withdrawals == null ? '—' : people(report.withdrawals))]))) + '</section>' : '');
 }
 
+function worldRankingsPage(last, unlockedYear) {
+  const entries = game.worldRankingRows(state);
+  const player = entries.find(entry => entry.id === 'player');
+  const movement = change => change === null ? '첫 평가' : change === 0 ? '유지' :
+    (change > 0 ? '▲ ' : '▼ ') + Math.abs(change);
+  return title('세계 대학평가', last.year + '년차 · 국내외 ' + entries.length +
+    '개 대학을 매년 2월에 평가합니다.', btn('국내 평가', 'rank-domestic')) +
+    cards([['세계 순위', player.rank + '위'], ['전년 대비', movement(player.change)],
+      ['세계 평가 점수', points(player.score)]]) +
+    '<div class="panel-heading"><h2>우리 대학 점수</h2><p>국내 종합 ' + points(player.domesticScore) +
+    ' × ' + rate(SETTINGS.worldScoreWeight * 100) + ' + 국제 평판 ' + points(player.reputation) +
+    ' = ' + points(player.score) + '</p><p>국제 평판은 ' + unlockedYear + '년차에 ' +
+    points(SETTINGS.worldBaseReputation) + '으로 시작합니다. 해금 후 국내 1·2·3위를 기록하면 다음 평가부터 각각 ' +
+    SETTINGS.worldPodiumPoints.map(points).join('·') + '을 더합니다. 직전 ' + SETTINGS.worldHistoryYears +
+    '년의 실적만 반영합니다.</p></div>' +
+    '<div class="panel-heading"><h2>세계 순위표</h2><p>입시와 100년 목표는 국내 순위를 기준으로 합니다.</p></div>' +
+    table(['#순위', '대학', '#종합 점수', '#변동'], entries.map(entry =>
+      row([number(entry.rank + '위'), html(entry.name) + '<small>' + html(entry.country) + '</small>',
+        number(decimal.format(entry.score) + '점'), number(entry.change === null ? '—' : movement(entry.change))],
+        entry.id === 'player')));
+}
+
 function rankingsPage() {
   const last = state.reports.at(-1);
+  const { streak, unlockedYear } = game.worldRankingProgress(state);
+  if (showWorldRankings && unlockedYear !== null) return worldRankingsPage(last, unlockedYear);
+  const world = unlockedYear !== null
+    ? line('세계 대학평가 · ' + unlockedYear + '년차 해금', btn('세계 순위 보기', 'rank-world', '', 'primary'))
+    : line('세계 대학평가 · 국내 ' + SETTINGS.worldUnlockYears + '년 연속 1위 달성 시 해금',
+      streak + ' / ' + SETTINGS.worldUnlockYears + '년');
   const projects = last?.investments ?? [];
   const newInvestments = projects.filter(p => p.start === last.year).map(p =>
     last.rankings.find(entry => entry.id === p.id)).filter(Boolean);
@@ -965,8 +1029,12 @@ function rankingsPage() {
   const rankChange = !previous ? '첫 평가' : delta === 0 ? '전년과 동일' : Math.abs(delta) + '계단 ' + (delta > 0 ? '상승' : '하락');
   const topYears = state.reports.filter((report) => report.year > SETTINGS.campaignYears - SETTINGS.rankWindow &&
     report.year <= SETTINGS.campaignYears && report.rank <= SETTINGS.targetRank).length;
-  return title('대학평가', '우리 대학을 포함한 ' + UNIVERSITY_COUNT + '개 대학을 교육·연구·취업 성과로 평가합니다.',
+  return title('대학평가', '우리 대학을 포함한 국내 ' + UNIVERSITY_COUNT + '개 대학을 교육·연구·취업 성과로 평가합니다.',
     state.reviewPending ? btn(SETTINGS.campaignYears + '년차 성적표', 'review', '', 'primary') : '') +
+    '<div class="world-access">' + world + '</div>' +
+    '<p class="notice">연구 점수는 최근 최대 ' + SETTINGS.researchWindow + '년의 연평균 논문 수를 기준으로 합니다. ' +
+    '기본 ' + points(SETTINGS.researchBase) + '에 1건당 ' + points(SETTINGS.researchPointsPerPaper) +
+    '을 더합니다. 핵심 시설이 노후하면 교육 점수가 낮아집니다.</p>' +
     '<p class="notice">' + SETTINGS.campaignYears + '년차 목표 · 종합 ' + SETTINGS.targetRank +
     '위 이내 · 교육·연구·취업 각 ' + SETTINGS.targetScore + '점 이상 · 마지막 ' + SETTINGS.profitYears +
     '년 연속 운영 흑자 · 91~100년차 중 ' + SETTINGS.topRankYears + '년 이상 상위 ' + SETTINGS.targetRank +
@@ -1112,7 +1180,11 @@ function upgradeDialog(id) {
   const description = FACILITIES[building.type].group === 'landscape'
     ? '공사 중에는 현재 모습을 유지하고, 완료되면 외형과 시설 효과가 바뀝니다.'
     : '공사 중에도 현재 시설 효과가 유지됩니다.';
-  showDialog(FACILITIES[building.type].name + ' 업그레이드', '<p>' + description + '</p>' +
+  const connected = game.buildingGroup(state, building.id).length > 1;
+  const target = FACILITIES[building.type].group === 'landscape' ? '이 구역만' : '이 동만';
+  showDialog(FACILITIES[building.type].name + ' 업그레이드',
+    (connected ? line('공사 대상', tileName(building) + ' · ' + target) : '') +
+    '<p>' + description + '</p>' +
     line('시설 레벨', 'Lv.' + (building.level ?? 1) + ' → Lv.' + next.level) +
     line('공사 비용', money(next.cost)) + line('공사 기간', next.duration + '일') +
     (hospital ? line('완료 후 월 예상 진료 수입', money(hospital.revenue)) :
@@ -1382,6 +1454,7 @@ function handleAction(action, id) {
     case 'begin':
       if (state || choosing.size !== 3 || !placement?.point || !assessSite(placement.point).ok) return;
       state = game.createGame([...choosing], undefined, { ...placement.point, rotation: placement.rotation }, difficulty);
+      sound.play('admission');
       elapsed = 0;
       resetCampusView(1);
       selected = game.mainBuilding(state).id;
@@ -1432,6 +1505,7 @@ function handleAction(action, id) {
       save();
       const tool = PAVING[layer];
       toast(tool.name + (remove ? ' 철거 완료' : tool.decoration ? ' 설치 완료' : ' 포장 완료'));
+      sound.play('build');
       break;
     }
     case 'close-paving':
@@ -1503,6 +1577,7 @@ function handleAction(action, id) {
       buildMenu = false;
       save();
       toast(FACILITIES[last.type].name + (sites.length > 1 ? ' ' + sites.length + '개 일괄 착공' : ' 착공'));
+      sound.play('build');
       break;
     }
     case 'switch-campus': {
@@ -1575,6 +1650,8 @@ function handleAction(action, id) {
     case 'loan': loanDialog(false); return;
     case 'repay': loanDialog(true); return;
     case 'launch': launchDialog(); return;
+    case 'rank-world': showWorldRankings = true; break;
+    case 'rank-domestic': showWorldRankings = false; break;
     case 'review': reviewDialog(); return;
     case 'close-dialog': dialog.close(); return;
     default: return;
@@ -1586,8 +1663,10 @@ document.addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
   const { tab, speed: rate, action, id } = button.dataset;
+  if (tab || rate !== undefined || action === 'inbox' || button.id === 'build-button') sound.play('tap');
   if (tab) {
     currentTab = tab;
+    showWorldRankings = false;
     render();
   } else if (rate !== undefined) setSpeed(Number(rate));
   else if (action) handleAction(action, id);
@@ -1619,6 +1698,7 @@ dialog.addEventListener('submit', (event) => {
     return;
   }
   dialog.close();
+  if (state?.news[0] === lastNews) sound.play('confirm');
   save();
   render();
   if (state?.reviewPending) reviewDialog();

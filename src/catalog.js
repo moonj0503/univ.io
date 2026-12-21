@@ -54,6 +54,13 @@ export const SETTINGS = {
   launchCost: 210,
   campaignYears: 100,
   targetRank: 3,
+  worldUnlockYears: 3,
+  researchBase: 12,
+  researchPointsPerPaper: .55,
+  worldScoreWeight: .8,
+  worldBaseReputation: 8,
+  worldHistoryYears: 12,
+  worldPodiumPoints: [1, .75, .5],
   targetScore: 85,
   profitYears: 3,
   rankWindow: 10,
@@ -63,7 +70,7 @@ export const SETTINGS = {
 };
 
 // Monthly tuition amounts are in units of ten thousand won per student.
-export const TUITION = { defaultAmount: 57, preferencePointsPerUnit: .25 };
+export const TUITION = { defaultAmount: 57, preferencePointsPerUnit: .5 };
 
 export const FACILITY_AGE = { graceDays: 8 * 365, wearPerYear: 4, minimum: 55 };
 export const SATISFACTION = {
@@ -172,3 +179,32 @@ export const RIVALS = [
 ];
 
 export const UNIVERSITY_COUNT = RIVALS.length + 1;
+
+// Fictional international peers: university, country, baseline annual score.
+export const WORLD_RIVALS = [
+  ['노스헤이븐 대학교', '미국', 99.15], ['웨스트브리지 대학교', '영국', 99],
+  ['알펜호수 공과대학', '스위스', 98.82], ['세이란 대학교', '일본', 98.51],
+  ['벨몽 과학대학', '프랑스', 98.2], ['린덴베르크 대학교', '독일', 97.93],
+  ['메이플쇼어 대학교', '캐나다', 97.45], ['남십자성 대학교', '호주', 97.1],
+  ['청운호 대학교', '중국', 96.72], ['오로라 공과대학', '스웨덴', 96.35],
+  ['메리디언 대학교', '싱가포르', 95.9], ['델타하벤 대학교', '네덜란드', 95.42],
+  ['몬테루체 대학교', '이탈리아', 94.8], ['솔마르 대학교', '스페인', 94.22],
+  ['사하야 공과대학', '인도', 93.7], ['베르데 대학교', '브라질', 93.1],
+  ['코랄베이 대학교', '뉴질랜드', 92.5], ['시에라아술 대학교', '멕시코', 91.6],
+  ['케이프힐 대학교', '남아프리카공화국', 90.8], ['노르드피오르 대학교', '노르웨이', 90],
+  ['라인펠트 공과대학', '독일', 98.4], ['브라이어포트 대학교', '미국', 97.6],
+  ['하쿠요 대학교', '일본', 96.5], ['몽클레르 과학대학', '프랑스', 95.1],
+  ['리버스톤 대학교', '캐나다', 94.5], ['에버힐 대학교', '영국', 93.5],
+  ['단하 대학교', '중국', 92.2], ['발렌호프 대학교', '오스트리아', 90.4],
+  ['루미사리 대학교', '핀란드', 88.9], ['코스타벨라 대학교', '이탈리아', 87.2],
+  ['아줄 공과대학', '포르투갈', 86.4], ['하버릿지 대학교', '호주', 85.1],
+  ['아르덴 대학교', '벨기에', 83.8], ['카스텔 대학교', '스페인', 82.4],
+  ['메도우베이 대학교', '아일랜드', 81.2], ['시나르 과학대학', '말레이시아', 80.1],
+  ['푸른솔 공과대학', '대만', 78.7], ['에스테라 대학교', '칠레', 77.4],
+  ['라일라 대학교', '이집트', 76.2], ['프라야 과학대학', '태국', 74.5],
+  ['바이칼숲 대학교', '몽골', 73.1], ['루미나 공과대학', '폴란드', 71.8],
+  ['로사델수르 대학교', '아르헨티나', 70.2], ['네우스 대학교', '체코', 68.7],
+  ['아카시아 대학교', '케냐', 67.1], ['그린사운드 대학교', '덴마크', 65.8],
+  ['자바해양 대학교', '인도네시아', 64.3], ['엘리온 대학교', '그리스', 62.7],
+  ['라구나 대학교', '필리핀', 61.5], ['사프란 공과대학', '인도', 60],
+];

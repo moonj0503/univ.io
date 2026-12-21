@@ -1,4 +1,4 @@
-import { DIFFICULTIES, TRACKS, AMENITIES, buildingSpec, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_AGE, GRID, LIBRARY_EFFECT, PAVING, RIVALS, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, TUITION, UNIVERSITY_COUNT, UPGRADE_LEVELS, VENTURES } from './catalog.js';
+import { DIFFICULTIES, TRACKS, AMENITIES, buildingSpec, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_AGE, GRID, LIBRARY_EFFECT, PAVING, RIVALS, WORLD_RIVALS, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, TUITION, UNIVERSITY_COUNT, UPGRADE_LEVELS, VENTURES } from './catalog.js';
 
 const DAY_MS = 86400000;
 const firstDay = Date.UTC(SETTINGS.startYear, 2, 1);
@@ -1356,6 +1356,54 @@ function universityRankings(score, year, level, investments = []) {
   ].sort((a, b) => b.score - a.score).map((entry, index) => ({ ...entry, rank: index + 1 }));
 }
 
+// Annual reports are the source of truth, including saves from before world rankings.
+export function worldRankingProgress(state) {
+  let streak = 0, unlockedYear = null, previousYear;
+  for (const { year, rank } of state.reports) {
+    if (year !== previousYear + 1 || rank !== 1) streak = 0;
+    if (rank === 1) streak++;
+    if (streak === SETTINGS.worldUnlockYears && unlockedYear === null) unlockedYear = year;
+    previousYear = year;
+  }
+  return { streak, unlockedYear };
+}
+
+function worldStandings(reports, report, unlockedYear) {
+  // All domestic universities start with the same international reputation.
+  // Only prior seasons in the world competition count toward the rolling bonus.
+  const bonuses = new Map();
+  for (const past of reports) {
+    if (past.year < unlockedYear || past.year >= report.year ||
+        report.year - past.year > SETTINGS.worldHistoryYears) continue;
+    for (const entry of past.rankings.slice(0, SETTINGS.worldPodiumPoints.length)) {
+      const points = SETTINGS.worldPodiumPoints[entry.rank - 1] ?? 0;
+      bonuses.set(entry.id, (bonuses.get(entry.id) ?? 0) + points);
+    }
+  }
+  const domestic = report.rankings.map(entry => {
+    const reputation = SETTINGS.worldBaseReputation + (bonuses.get(entry.id) ?? 0);
+    return { ...entry, country: '대한민국', domesticScore: entry.score, reputation,
+      score: round(entry.score * SETTINGS.worldScoreWeight + reputation) };
+  });
+  const overseas = WORLD_RIVALS.map(([name, country, base], i) => {
+    const cycle = Math.sin(report.year * .53 + i * 1.73) * (.18 + (i % 10) * .045);
+    return { id: 'world-' + i, name, country, score: round(base + cycle) };
+  });
+  return [...domestic, ...overseas]
+    .sort((a, b) => b.score - a.score)
+    .map((entry, index) => ({ ...entry, rank: index + 1 }));
+}
+
+export function worldRankingRows(state) {
+  const { unlockedYear } = worldRankingProgress(state);
+  if (unlockedYear === null) return [];
+  const last = state.reports.at(-1), previous = state.reports.at(-2);
+  const prior = new Map(previous && previous.year >= unlockedYear && previous.year === last.year - 1
+    ? worldStandings(state.reports, previous, unlockedYear).map(entry => [entry.id, entry.rank]) : []);
+  return worldStandings(state.reports, last, unlockedYear).map(entry => ({ ...entry,
+    change: prior.has(entry.id) ? prior.get(entry.id) - entry.rank : null }));
+}
+
 export function currentRank(state) {
   return state.reports.at(-1)?.rank ?? UNIVERSITY_COUNT;
 }
@@ -1379,6 +1427,10 @@ export function campaignAssessment(reports) {
   const profitPassed = balances.every((balance) => balance > 0);
   return { report, balances, rankPassed, topYears, sustainedRankPassed, scoresPassed, profitPassed,
     passed: rankPassed && sustainedRankPassed && scoresPassed && profitPassed };
+}
+
+export function researchScore(average) {
+  return Math.min(100, Math.round(SETTINGS.researchBase + average * SETTINGS.researchPointsPerPaper));
 }
 
 export function researchAssessment(reports, currentPublications) {
@@ -1407,8 +1459,8 @@ function annualReview(state) {
     ['main', 'hall', 'administration', 'library'].includes(building.type));
   const condition = core.length ? sum(core.map((building) => facilityCondition(building, state.day))) / core.length : 100;
   const scores = {
-    education: Math.round(educationScore(state) * (.7 + .003 * condition)),
-    research: Math.min(100, Math.round(12 + researchAverage * .82)),
+    education: Math.round(educationScore(state) * (.5 + .005 * condition)),
+    research: researchScore(researchAverage),
     employment: graduates ? Math.min(99, Math.round(employed / graduates * 100)) : 0,
   };
   const score = round(sum(Object.values(scores)) / 3);
@@ -1423,6 +1475,10 @@ function annualReview(state) {
     colleges: collegeResults,
   });
   notify(state, 'report', state.campaignYear + '년차 대학평가', '종합 ' + rank + '위 · 연례 결산을 확인해 주세요.');
+  if (rank === 1 && worldRankingProgress(state).unlockedYear === state.campaignYear) {
+    notify(state, 'report', '세계 대학평가 해금', '국내 ' + SETTINGS.worldUnlockYears +
+      '년 연속 1위를 달성했습니다. 대학평가에서 세계 순위를 확인하세요.');
+  }
   for (const college of state.colleges) college.annualPublications = 0;
   if (state.campaignYear === SETTINGS.campaignYears) state.reviewPending = true;
 }
