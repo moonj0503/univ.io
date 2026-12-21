@@ -19,7 +19,7 @@ export const UPGRADE_LEVELS = [
   { multiplier: 2.5, costRate: 1.2, durationRate: 1 },
   { multiplier: 3, costRate: 1.7, durationRate: 1.25 },
 ];
-export const AMENITIES = ['welfare', 'lake', 'garden', 'plaza', 'union'];
+export const AMENITIES = ['welfare', 'lake', 'garden', 'forest', 'plaza', 'union'];
 export const DEFAULT_EXTERIOR = 'concrete';
 export const EXTERIOR_COMBO_POINTS = .1;
 export const EXTERIORS = {
@@ -124,6 +124,7 @@ export const FACILITIES = {
   welfare: { group: 'welfare', name: '복지관', cost: 260, duration: 100, upkeep: 5, width: 2, height: 2, preference: 8, effect: '학생 선호도 +8점', color: '#aa8061' },
   lake: { group: 'landscape', name: '호수', cost: 160, duration: 80, upkeep: 2, width: 3, height: 2, preference: 5, effect: '학생 선호도 +5점', color: '#518086' },
   garden: { group: 'landscape', name: '정원', cost: 100, duration: 55, upkeep: 2, width: 2, height: 2, preference: 4, effect: '학생 선호도 +4점', color: '#729057' },
+  forest: { group: 'landscape', name: '숲', cost: 120, duration: 65, upkeep: 1, width: 2, height: 2, preference: 4, effect: '학생 선호도 +4점', color: '#38664b' },
   plaza: { group: 'landscape', name: '광장', cost: 140, duration: 70, upkeep: 2, width: 3, height: 2, preference: 6, effect: '학생 선호도 +6점', color: '#b5a78f' },
   union: { group: 'welfare', name: '학생회관', cost: 300, duration: 115, upkeep: 6, width: 3, height: 2, preference: 9, effect: '학생 선호도 +9점', color: '#a56853' },
   alumniCenter: { group: 'venture', name: '동문회관', cost: 160, duration: 90, upkeep: 2, width: 2, height: 2, effect: '동문·발전기금 운영 가능', color: '#82614d' },

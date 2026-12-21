@@ -170,9 +170,10 @@ test('every landscape level changes its geometry only when the upgrade completes
   const draw = (state) => {
     faces.length = 0;
     map.draw(state);
-    return faces.filter(({ points }) => points.length >= 3);
+    // Tree crowns and shadows are recorded as single ellipse centers.
+    return faces.filter(({ points }) => points.length >= 3 || state.buildings.some(b => b.type === 'forest'));
   };
-  for (const type of ['lake', 'garden', 'plaza']) {
+  for (const type of ['lake', 'garden', 'forest', 'plaza']) {
     const state = createGame(['engineering', 'science', 'business'], 42);
     mainBuilding(state).level = 5;
     const { building } = startBuilding(state, type, 4, 2);
@@ -236,15 +237,16 @@ test('students behind a building are painted before its walls and students in fr
 
 test('joined landscapes share a continuous surface, perimeter and selection on both plots', () => {
   const { map, rect } = recordCampus();
-  for (const type of ['lake', 'garden', 'plaza']) {
-    const width = type === 'garden' ? 2 : 3;
+  for (const type of ['lake', 'garden', 'forest', 'plaza']) {
+    const width = ['garden', 'forest'].includes(type) ? 2 : 3;
     const first = { id: 1, type, x: 1, y: 2, completeDay: 0 };
     const second = { ...first, id: 2, x: 1 + width };
     const state = { day: 1, buildings: [first, second] };
     const { edges, surfaces, features } = landscapePlan(state.buildings);
     assert.equal(edges.length, 4 * width + 4);
     assert.ok(!edges.some(edge => edge.dx && edge.x === second.x));
-    const material = { garden: 'path', lake: 'water', plaza: 'stone' }[type];
+    const material = { garden: 'path', forest: 'grass', lake: 'water', plaza: 'stone' }[type];
+    if (type === 'forest') assert.equal(features.filter(f => f.kind === 'tree').length, 24);
     for (const offset of [-.01, .01]) {
       assert.ok(surfaces.some(s => s.kind === material && Math.abs(s.x - second.x - offset) < s.w / 2 &&
         Math.abs(s.y - 2.5) < s.h / 2));

@@ -1250,8 +1250,20 @@ test('only completed main levels extend the purchasing boundary, independently o
   assert.equal(game.ownsCampusCell(state, -4, 0, 2), false);
 });
 
+test('숲은 2×2를 차지하고 준공 후 학생 선호도에 반영된다', () => {
+  const state = newGame();
+  const points = () => game.studentPreference(state).facilities.find(f => f.type === 'forest').points;
+  const { building } = game.startBuilding(state, 'forest', 0, 0);
+  assert.equal(game.buildingAt(state, 1, 1), building);
+  assert.ok(!game.buildingAt(state, 2, 1) && !game.buildingAt(state, 1, 2));
+  game.advanceDays(state, building.completeDay - state.day - 1);
+  assert.equal(points(), 0);
+  game.advanceDays(state, 1);
+  assert.equal(points(), 4);
+});
+
 test('landscapes merge only at completion and split after demolition of a connecting plot', () => {
-  for (const type of ['garden', 'lake', 'plaza']) {
+  for (const type of ['garden', 'forest', 'lake', 'plaza']) {
     const state = newGame();
     const width = FACILITIES[type].width;
     const plots = [0, width, width + 2].map((x, i) =>

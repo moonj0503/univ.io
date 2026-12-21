@@ -1,5 +1,18 @@
 import { buildingSpec } from './catalog.js';
 
+// Leave four small clearings that fill in as the forest matures.
+function forestTrees(owner, features) {
+  const level = owner.level ?? 1;
+  const slots = [0, 2, 3, 4, 5, 7, 8, 10, 11, 12, 13, 15, 6, 9, 1, 14];
+  for (const slot of slots.slice(0, 11 + level)) {
+    const seed = owner.x * 73 + owner.y * 37 + slot * 19;
+    const x = owner.x + .25 + (slot % 4) * .5 + .075 * Math.sin(seed * 3);
+    const y = owner.y + .25 + Math.floor(slot / 4) * .5 + .075 * Math.cos(seed * 5);
+    const scale = 1.16 + .24 * Math.sin(seed * 7) + .08 * (level - 1);
+    features.push({ owner, kind: 'tree', x, y, scale });
+  }
+}
+
 // Work in campus coordinates so staggered, rotated and L-shaped plots share only
 // the ground they actually occupy. Both renderers consume the same layout.
 export function landscapePlan(group) {
@@ -33,6 +46,7 @@ export function landscapePlan(group) {
       edges.push({ x: cx + dx / 2, y: cy + dy / 2, dx, dy });
       if (!lake) patch('border', cx + dx * .46, cy + dy * .46, dx ? .08 : 1, dy ? .08 : 1);
     }
+    if (type === 'forest') continue;
     if (lake) {
       // Rounded banks and a continuous sheet across every shared edge.
       if (!outside.length) patch('water', cx, cy, 1, 1);
@@ -70,6 +84,10 @@ export function landscapePlan(group) {
   if (type === 'plaza' || (garden && group.some(b => b.level >= 3)))
     features.push({ ...focus, kind: 'fountain' });
   for (const owner of group) {
+    if (type === 'forest') {
+      forestTrees(owner, features);
+      continue;
+    }
     const { width, height } = buildingSpec(owner);
     const x = owner.x + width / 2, y = owner.y + height / 2;
     const level = owner.level ?? 1;

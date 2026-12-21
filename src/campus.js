@@ -680,8 +680,8 @@ export function makeCampus(canvas, terrainCanvas = null) {
     }
   }
 
-  function tree(x, y, i) {
-    const size = 13 + random(i + 27) * 10;
+  function tree(x, y, i, scale = 1) {
+    const size = (13 + random(i + 27) * 10) * scale;
     const crown = i % 5 === 0 ? ['#857e41', '#b2a653', '#ccbd6d'] : ['#536847', '#6e8351', '#8d9c59'];
     spot(x + .14, y + .1, 0, size * 1.12, '#55654739', .42);
     const center = project(x, y);
@@ -950,9 +950,9 @@ export function makeCampus(canvas, terrainCanvas = null) {
         quad(x - w / 2, y - h / 2, w, h);
       drawPoly(shape, colors[kind], colors[kind], .6);
     }
-    for (const { owner, kind, x, y } of features.sort(buildingOrder)) {
+    for (const { owner, kind, x, y, scale } of features.sort(buildingOrder)) {
       if (kind === 'island') spot(x, y, 1, 12, '#9da96c', .55);
-      if (kind === 'tree' || kind === 'island') tree(x, y, owner.id);
+      if (kind === 'tree' || kind === 'island') tree(x, y, owner.id, scale);
       if (kind === 'fountain') landscapeFountain(x, y, .76);
       if (kind === 'flowers') {
         for (const j of [-1, 0, 1]) spot(x + j * .1, y, 3, 3, j ? '#e17665' : '#f6c267', .8);
@@ -1256,7 +1256,7 @@ export function makeCampus(canvas, terrainCanvas = null) {
       const { building, plan, right, front } = form;
       const spec = buildingSpec(building);
       if (building.completeDay > state.day) construction(building, spec);
-      else if (!plan && form.group.length > 1) mergedLandscape(form.group);
+      else if (!plan && (form.group.length > 1 || building.type === 'forest')) mergedLandscape(form.group);
       else if (!plan) {
         rotatedPlot = building.rotation ? building : null;
         landscaping(building, FACILITIES[building.type]);

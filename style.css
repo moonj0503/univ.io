@@ -72,8 +72,8 @@ strong, .number { font-variant-numeric: tabular-nums; }
 .tabs button:hover:not(:disabled) { color: var(--brick-deep); }
 .session-actions { position: relative; display: flex; align-items: center; gap: 4px; }
 .session-actions .text-button { white-space: nowrap; }
-#sound { display: grid; place-items: center; min-width: 38px; padding: 6px; }
-#sound[aria-pressed="true"] .silent, #sound[aria-pressed="false"] .waves { display: none; }
+#music, #sound { display: grid; place-items: center; min-width: 38px; padding: 6px; }
+:is(#music, #sound)[aria-pressed="true"] .silent, #sound[aria-pressed="false"] .waves { display: none; }
 #inbox { display: inline-flex; align-items: center; gap: 5px; }
 #unread, .news-new {
   display: inline-block; border-radius: 12px; padding: 2px 6px; font-size: .68rem;

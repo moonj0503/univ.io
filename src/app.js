@@ -1,6 +1,7 @@
 import { buildingSpec, DIFFICULTIES, TRACKS, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_GROUPS, LIBRARY_EFFECT, PAVING, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, UNIVERSITY_COUNT, VENTURES } from './catalog.js';
 import * as game from './game.js';
 import { createSound } from './sound.js';
+import { createMusic } from './music.js';
 import { campusNightLevel, campusSunsetLevel, campusWalks, intercampusShuttlePosition, makeCampus, shuttleLeg, studentDistribution, studentPositions, vehiclePositions, vehicleRoutes, zoomPan } from './campus.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -37,6 +38,30 @@ const soundKey = 'univ-io-sound';
 let soundEnabled = true;
 try { soundEnabled = localStorage.getItem(soundKey) !== 'off'; } catch {}
 
+const music = createMusic(window.AudioContext ?? window.webkitAudioContext);
+const musicButton = $('#music');
+const musicKey = 'univ-io-music';
+let musicEnabled = soundEnabled;
+try {
+  const setting = localStorage.getItem(musicKey);
+  if (setting !== null) musicEnabled = setting === 'on';
+  else localStorage.setItem(musicKey, musicEnabled ? 'on' : 'off');
+} catch {}
+function showMusicSetting() {
+  musicButton.setAttribute('aria-pressed', String(musicEnabled));
+  musicButton.title = musicEnabled ? '배경음악 끄기' : '배경음악 켜기';
+}
+function syncMusic() {
+  if (state && musicEnabled && !document.hidden) music.start();
+  else music.pause();
+}
+showMusicSetting();
+musicButton.addEventListener('click', () => {
+  musicEnabled = !musicEnabled;
+  showMusicSetting();
+  try { localStorage.setItem(musicKey, musicEnabled ? 'on' : 'off'); } catch {}
+});
+
 function showSoundSetting() {
   soundButton.setAttribute('aria-pressed', String(soundEnabled));
   soundButton.title = soundEnabled ? '효과음 끄기' : '효과음 켜기';
@@ -52,9 +77,10 @@ soundButton.addEventListener('click', () => {
   } else sound.mute();
 });
 document.addEventListener('click', event => {
-  if (soundEnabled && !soundButton.contains(event.target)) sound.unlock();
+  if (soundEnabled && !soundButton.contains(event.target) && !musicButton.contains(event.target)) sound.unlock();
 }, true);
 document.addEventListener('visibilitychange', () => {
+  syncMusic();
   if (document.hidden) sound.mute();
   else if (soundEnabled) sound.unlock();
 });
@@ -1130,6 +1156,7 @@ function newGameDialog() {
       setSpeed(0);
       previousGame = state;
       state = null;
+      music.pause();
       currentTab = 'campus';
       choosing.clear();
       resetCampusView(1);
@@ -1672,6 +1699,8 @@ document.addEventListener('click', (event) => {
   else if (action) handleAction(action, id);
 });
 
+// Run after the click handler so starting or restoring a campus also starts music.
+document.addEventListener('click', syncMusic);
 document.addEventListener('visibilitychange', syncCampusAnimation);
 reducedMotion.addEventListener('change', () => {
   if (currentTab === 'campus') drawMap();

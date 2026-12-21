@@ -165,7 +165,9 @@ export function buildWorld(group, buildings, day, options, season, focus) {
 
   const merged = new Set();
   for (const group of buildingGroups(buildings, day)) {
-    if (group.length < 2 || site(group[0], day).group !== 'landscape') continue;
+    const first = group[0];
+    if (group.length < 2 && (first.type !== 'forest' || first.completeDay > day)) continue;
+    if (site(first, day).group !== 'landscape') continue;
     for (const b of group) merged.add(b);
     const { surfaces, features } = landscapePlan(group);
     const colors = { grass, stone: granite, border: 0x988a71, path: 0xe0d7c3,
@@ -175,9 +177,9 @@ export function buildWorld(group, buildings, day, options, season, focus) {
       const top = kind === 'stone' || kind === 'grass' ? .04 : kind === 'deck' ? .085 : .06;
       (round ? disc : box)(colors[kind], x, top / 2, z, w, top, h);
     }
-    for (const { owner, kind, x, y: z } of features) {
+    for (const { owner, kind, x, y: z, scale } of features) {
       select(owner.id);
-      if (kind === 'tree') tree(x, z, .88 + .06 * (owner.level ?? 1), .04);
+      if (kind === 'tree') tree(x, z, scale ?? .88 + .06 * (owner.level ?? 1), .04);
       if (kind === 'flowers') {
         box(0x865e41, x, .09, z, .32, .1, .28);
         for (const j of [-1, 0, 1]) disc(snow ? 0xffffff : j ? 0xde7556 : 0xffca70, x + j * .1, .17, z, .11, .12);
