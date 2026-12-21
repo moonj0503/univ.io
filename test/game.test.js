@@ -755,12 +755,32 @@ test('new hospitals occupy 3×3 and additional wings must share an edge on the s
   assert.match(game.startBuilding(state, 'hospital', 3, 3).message, /변/);
   assert.deepEqual(state, construction);
   const wing = build(state, 'hospital', 3, 1);
-  game.mainBuilding(state).level = 4;
-  assert.match(game.startBuilding(state, 'hospital', 0, 0, 2).message, /변/);
+  assert.match(game.startBuilding(state, 'hospital', 0, 0, 2).message, /본관/);
 
   game.advanceDays(state, first.completeDay - state.day);
   assert.equal(game.ventureProjection(state, 'hospital').revenue, 90);
   assert.deepEqual(game.buildingGroup(state, first.id).map(({ id }) => id), [first.id, wing.id]);
+});
+
+test('each campus starts an independent hospital and connects only its own wings', () => {
+  for (const firstCampus of [1, 2]) {
+    const state = game.createGame(['engineering', 'science', 'medicine'], 9876);
+    game.mainBuilding(state).level = 4;
+    const other = 3 - firstCampus;
+    const first = game.startBuilding(state, 'hospital', 0, 0, firstCampus).building;
+    const second = game.startBuilding(state, 'hospital', 8, 0, other).building;
+    assert.ok(first && second);
+    const before = structuredClone(state);
+    assert.match(game.startBuilding(state, 'hospital', 3, 0, other).message, /변/);
+    assert.deepEqual(state, before);
+    const wing = game.startBuilding(state, 'hospital', 5, 1, other).building;
+    assert.ok(wing);
+    const restored = game.readSave(JSON.stringify(state));
+    game.advanceDays(restored, wing.completeDay);
+    assert.equal(game.buildingGroup(restored, first.id).length, 1);
+    assert.deepEqual(game.buildingGroup(restored, second.id).map(b => b.id), [second.id, wing.id]);
+    assert.equal(game.ventureProjection(restored, 'hospital').revenue, 135);
+  }
 });
 
 test('a saved 3×2 hospital keeps its footprint and can connect to new 3×3 wings', () => {
@@ -1231,4 +1251,110 @@ test('landscapes merge only at completion and split after demolition of a connec
     const other = { ...corner, id: 101, y: 0, type: type === 'lake' ? 'garden' : 'lake' };
     assert.equal(game.buildingGroups([first, corner, other], state.day).length, 3);
   }
+});
+
+test('batch maintenance charges once and each campus recovers on its own schedule after reload', () => {
+  let state = newGame();
+  const main = game.mainBuilding(state);
+  main.level = 4;
+  const hall = game.startBuilding(state, 'hall', 0, 0, 2).building;
+  const garden = game.startBuilding(state, 'garden', 4, 0).building;
+  state.day = 15 * 365;
+  hall.conditionDay = 5 * 365;
+  const quote = game.batchMaintenanceQuote(state, [main.id, hall.id]);
+  const first = game.nextMaintenance(state, hall);
+  const last = game.nextMaintenance(state, main);
+  assert.ok(first.duration < last.duration);
+  assert.equal(quote.cost, first.cost + last.cost);
+  assert.equal(quote.completeDay, state.day + last.duration);
+  const cash = state.cash, capital = state.current.capital;
+  assert.ok(game.startBatchMaintenance(state, quote).ok);
+  assert.equal(game.startBatchMaintenance(state, quote).ok, false);
+  assert.equal(state.cash, cash - quote.cost);
+  assert.equal(state.current.capital, capital + quote.cost);
+  assert.equal(garden.maintenance, undefined);
+  assert.equal(hall.maintenance.cost, first.cost);
+  state = game.readSave(JSON.stringify(state));
+  game.advanceDays(state, first.duration);
+  assert.equal(game.facilityCondition(game.buildingAt(state, 0, 0, 2), state.day), 100);
+  assert.ok(game.mainBuilding(state).maintenance);
+  game.advanceDays(state, quote.completeDay - state.day);
+  assert.equal(game.mainBuilding(state).maintenance, undefined);
+  assert.equal(game.facilityCondition(game.mainBuilding(state), state.day), 100);
+});
+
+test('batch maintenance rejects invalid or stale selections and insufficient cash atomically', () => {
+  const state = newGame();
+  const main = game.mainBuilding(state);
+  const dorm = game.startBuilding(state, 'dorm', 0, 0).building;
+  const ids = [main.id, dorm.id];
+  assert.equal(game.batchMaintenanceQuote(state, ids), null);
+  state.day = 13 * 365;
+  assert.equal(game.batchMaintenanceQuote(state, []), null);
+  assert.equal(game.batchMaintenanceQuote(state, [main.id, main.id]), null);
+  assert.equal(game.batchMaintenanceQuote(state, [main.id, 9999]), null);
+  const quote = game.batchMaintenanceQuote(state, ids);
+  function reject(order) {
+    const before = structuredClone(state);
+    assert.equal(game.startBatchMaintenance(state, order).ok, false);
+    assert.deepEqual(state, before);
+  }
+  reject({ ...quote, cost: 0 });
+  state.cash = quote.cost - 1;
+  reject(quote);
+  state.cash = quote.cost;
+  dorm.upgrade = { level: 2, startDay: state.day, completeDay: state.day + 1 };
+  reject(quote);
+  delete dorm.upgrade;
+  game.demolishBuilding(state, dorm.id);
+  reject(quote);
+});
+
+test('batch construction previews without spending, then starts rotated sites together exactly once', () => {
+  const state = newGame();
+  const sites = [{ x: 0, y: 0 }, { x: 3, y: 0, rotation: 1 }];
+  const before = structuredClone(state);
+  const quote = game.assessBatchConstruction(state, 'hall', sites);
+  assert.deepEqual(state, before);
+  assert.equal(quote.cost, 2 * game.constructionCost('hall', state));
+  const result = game.startBatchConstruction(state, 'hall', sites);
+  assert.deepEqual(result, quote);
+  assert.equal(state.cash, before.cash - quote.cost);
+  assert.equal(state.current.capital, before.current.capital + quote.cost);
+  assert.equal(state.nextBuilding, before.nextBuilding + 2);
+  assert.equal(game.buildingAt(state, 4, 2).rotation, 1);
+  const restored = game.readSave(JSON.stringify(state));
+  const charged = structuredClone(restored);
+  assert.equal(game.startBatchConstruction(restored, 'hall', sites).ok, false);
+  assert.deepEqual(restored, charged);
+  game.advanceDays(restored, FACILITIES.hall.duration);
+  assert.equal(game.buildingGroup(restored, result.buildings[0].id).length, 2);
+  assert.equal(game.campusCapacity(restored), 1080);
+});
+
+test('batch construction never partially spends on overlaps, invalid land or insufficient funds', () => {
+  const state = newGame();
+  const first = { x: 0, y: 0, rotation: 1 };
+  for (const sites of [[], [first, { x: 1, y: 2 }], [first, { x: 11, y: 0 }], [first, { x: 5, y: 0, rotation: 4 }]]) {
+    const before = structuredClone(state);
+    assert.equal(game.startBatchConstruction(state, 'hall', sites).ok, false);
+    assert.deepEqual(state, before);
+  }
+  state.cash = 2 * game.constructionCost('hall', state) - 1;
+  const before = structuredClone(state);
+  assert.match(game.startBatchConstruction(state, 'hall', [first, { x: 5, y: 0 }]).message, /공사비/);
+  assert.deepEqual(state, before);
+});
+
+test('batch hospital wings can attach to earlier sites on the second campus', () => {
+  const state = game.createGame(['engineering', 'science', 'medicine'], 9876);
+  game.mainBuilding(state).level = 4;
+  const sites = [{ x: 0, y: 0 }, { x: 3, y: 1 }, { x: 6, y: 0 }];
+  const before = structuredClone(state);
+  assert.equal(game.startBatchConstruction(state, 'hospital', [sites[0], sites[2]], 2).ok, false);
+  assert.deepEqual(state, before);
+  const result = game.startBatchConstruction(state, 'hospital', sites, 2);
+  assert.ok(result.ok);
+  assert.equal(game.campusBuildings(state, 2).length, 3);
+  assert.equal(game.campusBuildings(state, 1).length, 1);
 });

@@ -70,6 +70,7 @@ let keyboardCell = { x: 0, y: 0 };
 let zoom = 1;
 let pan = { x: 0, y: 0 };
 let drag = null;
+let parcelDrag = null;
 let toastTimer;
 let newsTimer;
 let lastNews = state?.news[0];
@@ -279,8 +280,8 @@ function overviewPanel() {
   const prep = state.campaignYear === 0;
   const main = game.mainBuilding(state);
   const outlook = game.admissionOutlook(state, true);
-  const worn = state.buildings.filter((building) => !building.maintenance && building.completeDay <= state.day &&
-    game.facilityCondition(building, state.day) <= 80);
+  const repairable = state.buildings.filter(building => game.nextMaintenance(state, building));
+  const worn = repairable.filter(building => game.facilityCondition(building, state.day) <= 80);
   return panelHead(prep ? '개교 준비' : '캠퍼스 현황',
     '두 캠퍼스의 시설 효과는 대학 전체에 합산됩니다.', '제' + activeCampus + '캠퍼스') +
     line('본관', 'Lv.' + main.level + ' ' + btn('시설 보기', 'select-building', main.id)) +
@@ -292,6 +293,7 @@ function overviewPanel() {
     line('기숙사 수용 인원', people(game.residentCapacity(state))) +
     line('학생 선호도', points(game.studentPreference(state).score) + ' / 100') +
     line('재학생 만족도', scoreLabel(game.studentSatisfaction(state).score)) +
+    line('보수 가능 ' + repairable.length + '곳', btn('일괄 보수', 'maintain-all', '', 'secondary', !repairable.length)) +
     (worn.length ? '<div class="notice">보수가 필요한 시설 ' + worn.length + '곳</div><ul class="panel-list">' +
       worn.map((building) => '<li><span>' + FACILITIES[building.type].name + ' · 상태 ' +
         rate(game.facilityCondition(building, state.day)) + '</span>' + btn('시설 보기', 'select-building', building.id) + '</li>').join('') +
@@ -318,6 +320,10 @@ function facilityMenu() {
 }
 
 const parcelKey = ({ x, y }) => x + ',' + y;
+function parcelAt({ x, y }) {
+  const { size } = CAMPUS_EXPANSION;
+  return parcelKey({ x: Math.floor(x / size) * size, y: Math.floor(y / size) * size });
+}
 
 function expansionPanel() {
   const total = expansion.size * CAMPUS_EXPANSION.cost;
@@ -336,7 +342,18 @@ function expansionPanel() {
     btn('취소', 'cancel-expansion') + '</div>';
 }
 
+function plannedSiteAt({ x, y }) {
+  return placement?.sites?.find(site => {
+    const spec = buildingSpec(site);
+    return x >= site.x && y >= site.y && x < site.x + spec.width && y < site.y + spec.height;
+  });
+}
+
 function assessSite({ x, y }) {
+  if (placement.sites) {
+    return game.assessBatchConstruction(state, placement.type,
+      [...placement.sites, { x, y, rotation: placement.rotation }], activeCampus);
+  }
   return state ? game.assessPlacement(state, placement.type, x, y, activeCampus, placement.rotation) : game.assessMainPlacement(x, y, placement.rotation);
 }
 
@@ -357,17 +374,30 @@ function placementPanel() {
       '<button type="button" class="secondary back-button" data-action="cancel-build" aria-label="단과대 선택으로 돌아가기">←</button>' +
       (previousGame ? btn('기존 대학으로 돌아가기', 'restore-game') : '') + '</div>';
   }
-  return panelHead(spec.name, '지도에서 위치를 고르고 착공을 확정하세요.', '건설 배치') +
-    rotate +
-    line('공사비', money(game.constructionCost(placement.type, state))) + line('공사 기간', spec.duration + '일') +
-    (placement.type === 'hospital' ? line('월 운영비 범위', operatingCostRange(game.hospitalFinances(state, 1))) :
-      line('월 유지비', money(game.upkeep(state, spec.upkeep)))) +
-    line('완공 후', facilityEffect({ type: placement.type })) +
-    (!result && placement.type === 'hospital' && state.buildings.some(({ type }) => type === 'hospital') ?
-      '<p class="notice">추가 병원은 기존 대학병원과 같은 캠퍼스에서 변을 맞대어 지어야 합니다.</p>' : '') +
-    (result ? '<p class="notice">' + (result.ok ? '착공 가능 · ' + coordinates : result.message) + '</p>' : '') +
-    '<div class="panel-actions">' + btn('착공', 'confirm-build', '', 'primary', !result?.ok) +
+  const sites = placement.sites;
+  const quote = sites?.length ? game.assessBatchConstruction(state, placement.type, sites, activeCampus) : null;
+  const total = sites ? game.constructionCost(placement.type, state) * sites.length : 0;
+  const actions =
+    (quote && !quote.ok ? '<p class="notice">' + quote.message + '</p>' : '') +
+    (sites?.length ? line('최근 배치', tileName(sites.at(-1)) + ' ' + btn('되돌리기', 'undo-site')) : '') +
+    '<div class="panel-actions">' + btn(sites ? sites.length + '개 일괄 착공' : '착공', 'confirm-build', '', 'primary',
+      sites ? !quote?.ok : !result?.ok) +
     btn('취소', 'cancel-build') + '</div>';
+  const instructions = sites ? '위치를 누를 때마다 추가됩니다. 배치한 곳을 다시 누르면 제외됩니다.' :
+    '지도에서 위치를 고르고 착공을 확정하세요.';
+  return panelHead(spec.name, instructions, '건설 배치') +
+    line(sites ? '여러 개 배치 중' : '한 개 배치 중', btn(sites ? '한 개만 배치' : '여러 개 배치', 'toggle-batch')) +
+    rotate +
+    (sites ? line('선택 ' + sites.length + '개 · 총 공사비', money(total)) +
+      line('보유 현금', money(state.cash)) + actions : '') +
+    line(sites ? '개당 공사비' : '공사비', money(game.constructionCost(placement.type, state))) + line('공사 기간', spec.duration + '일') +
+    (placement.type === 'hospital' ? line(sites ? '개당 월 운영비' : '월 운영비 범위', operatingCostRange(game.hospitalFinances(state, 1))) :
+      line(sites ? '개당 월 유지비' : '월 유지비', money(game.upkeep(state, spec.upkeep)))) +
+    line(sites ? '개당 완공 효과' : '완공 후', facilityEffect({ type: placement.type })) +
+    (!result && placement.type === 'hospital' && (sites?.length || game.campusBuildings(state, activeCampus).some(({ type }) => type === 'hospital')) ?
+      '<p class="notice">추가 병원은 이 캠퍼스의 기존 대학병원과 변을 한 칸 이상 맞대어 지어야 합니다.</p>' : '') +
+    (result ? '<p class="notice">' + (result.ok ? '착공 가능 · ' + coordinates : result.message) + '</p>' : '') +
+    (sites ? '' : actions);
 }
 
 function pavingSelection(end = pavingEdit.end) {
@@ -504,6 +534,7 @@ function buildingGroupPanel(group) {
     '<ul class="panel-list building-members">' + rows + '</ul>' +
     '<div class="panel-actions building-actions">' +
     btn('일괄 업그레이드', 'upgrade-group', first.id, 'primary', !quote.duration) +
+    btn('일괄 보수', 'maintain-group', first.id, 'secondary', !group.some(b => game.nextMaintenance(state, b))) +
     (landscape ? '' : btn('전체 외관 변경', 'exterior', first.id)) +
     btn('캠퍼스 현황', 'clear-selection') + '</div>' +
     (!quote.duration ? '<p class="notice">지금 업그레이드할 수 있는 시설이 없습니다.</p>' : '');
@@ -598,7 +629,8 @@ function drawMap() {
   if (currentTab !== 'campus' || (!state && !placement)) return;
   if (!map) { if (!loadingMap) loadMap(); return; }
   const point = hover ?? placement?.point;
-  const preview = placement && point ? {
+  const planned = placement?.sites ?? [];
+  const preview = placement && point && !plannedSiteAt(point) ? {
     ...point, type: placement.type, rotation: placement.rotation, ok: assessSite(point).ok,
   } : null;
   const parcels = expansion ? game.availableParcels(state, activeCampus) : [];
@@ -620,14 +652,14 @@ function drawMap() {
   const options = {
     grid: game.campusGrid(state, parcels, campus), owns: (x, y) => game.ownsCampusCell(state, x, y, campus),
     parcels: parcels.map((parcel) => ({ ...parcel, size: CAMPUS_EXPANSION.size, selected: expansion.has(parcelKey(parcel)) })),
-    selectedIds: selection?.map(({ id }) => id) ?? [], preview, paving, pavingPreview,
+    selectedIds: selection?.map(({ id }) => id) ?? [], planned, preview, paving, pavingPreview,
     landRevision: landRevision(campus) + '/' + pavingRevision(paving),
     cursor: !preview && !pavingEdit && canvas.matches(':focus-visible') ? keyboardCell : null, zoom, pan,
   };
   if (map.controls) {
     options.sceneRevision = map.sceneKey(buildings, state?.day ?? 0, options);
     options.overlayRevision = options.sceneRevision +
-      JSON.stringify([preview, pavingPreview, options.parcels, options.selectedIds, options.cursor]);
+      JSON.stringify([planned, preview, pavingPreview, options.parcels, options.selectedIds, options.cursor]);
   }
   mapScene = { campus: state ? { day: state.day, buildings } : null, campusId: campus, options, groups, selection,
     routes: maps[campus - 1].walks, count: counts[campus - 1], traffic: maps[campus - 1].traffic, shuttles };
@@ -635,7 +667,7 @@ function drawMap() {
   paintMap();
   syncCampusAnimation();
   $('#zoom-reset').textContent = decimal.format(map.controls?.scale ?? zoom) + '×';
-  $('#view-season').textContent = map.controls ? canvas.dataset.season + ' · ' + (matchMedia('(pointer: coarse)').matches ? '두 손가락 회전·확대' : '좌클릭 드래그 이동 · 우클릭 회전') : '기본 지도';
+  $('#view-season').textContent = map.controls ? canvas.dataset.season + ' · ' + (matchMedia('(pointer: coarse)').matches ? '두 손가락 회전·확대' : expansion ? '빈 곳 드래그 이동 · 우클릭 회전' : '좌클릭 드래그 이동 · 우클릭 회전') : '기본 지도';
   drawParcelMarkers(parcels);
   const markers = $('#markers');
   if (placement || expansion || pavingEdit) {
@@ -730,8 +762,9 @@ function renderCampus() {
   const hint = $('#map-footnote');
   hint.hidden = !!state && !placement && !expansion && !pavingEdit;
   hint.textContent = expansion ? (game.availableParcels(state, activeCampus).length ?
-    '＋ 표시가 있는 부지를 선택하세요. 여러 곳을 함께 매입할 수 있습니다.' : '현재 확장 한도에 도달했습니다.') :
+    '＋에서 드래그하면 선택하고, ✓에서 시작하면 해제합니다.' : '현재 확장 한도에 도달했습니다.') :
     pavingEdit ? '지도에서 편집할 칸이나 구간을 선택하세요.' :
+      placement?.sites ? '파란색은 배치한 위치입니다. 회전은 다음 시설부터 적용됩니다.' :
       placement?.point ? (assessSite(placement.point).ok ? '위치를 선택했습니다. 다른 칸을 눌러 바꿀 수 있어요.' : assessSite(placement.point).message) :
         '빈 격자를 눌러 위치를 선택하세요.';
   drawMap();
@@ -1101,6 +1134,50 @@ function maintenanceDialog(id) {
   () => game.startMaintenance(state, building.id), '보수 시작');
 }
 
+function batchMaintenanceDialog(buildings, grouped = false) {
+  const candidates = buildings.map(building => ({ building, condition: game.facilityCondition(building, state.day),
+    order: game.nextMaintenance(state, building) })).filter(item => item.order)
+    .sort((a, b) => a.condition - b.condition || a.building.id - b.building.id);
+  if (!candidates.length) return;
+  const rows = candidates.map(({ building, condition, order }) =>
+    '<label class="repair-row"><input type="checkbox" name="repair" value="' + building.id + '" checked>' +
+    '<span>' + FACILITIES[building.type].name + ' · ' + rate(condition) +
+    '<small>제' + (building.campus ?? 1) + '캠퍼스 · ' + tileName(building) + '</small></span>' +
+    '<span>' + money(order.cost) + '<small>' + order.duration + '일</small></span></label>').join('');
+  let quote;
+  showDialog(grouped ? '연결 시설 일괄 보수' : '일괄 보수',
+    '<p>선택한 시설은 오늘 함께 보수를 시작합니다. 보수 중에도 운영하며 각 시설의 완료일에 상태가 100%로 회복됩니다.</p>' +
+    '<div class="repair-tools"><label><input type="checkbox" name="all" checked> 전체 선택</label>' +
+    '<button type="button" class="secondary" id="repair-worn">상태 80% 이하만</button></div>' +
+    '<div class="repair-list">' + rows + '</div><div id="repair-total" aria-live="polite"></div>',
+    () => game.startBatchMaintenance(state, quote), '일괄 보수 시작');
+  const all = dialog.querySelector('[name="all"]');
+  const boxes = [...dialog.querySelectorAll('[name="repair"]')];
+  function update() {
+    const ids = boxes.filter(box => box.checked).map(box => Number(box.value));
+    all.checked = ids.length === boxes.length;
+    all.indeterminate = !!ids.length && !all.checked;
+    quote = game.batchMaintenanceQuote(state, ids);
+    const cost = quote?.cost ?? 0;
+    const date = quote && game.gameDate(quote.completeDay);
+    $('#repair-total').innerHTML = line('선택 ' + ids.length + '곳 · 총 보수비', money(cost)) +
+      line('보유 현금', money(state.cash)) +
+      (quote ? line('마지막 완료 예정일', date.year + '년 ' + calendar(quote.completeDay)) : '') +
+      (cost > state.cash ? '<p class="budget-alert">보수비가 ' + money(cost - state.cash) + ' 부족합니다.</p>' : '');
+    dialog.querySelector('[type="submit"]').disabled = !quote || cost > state.cash;
+  }
+  all.addEventListener('change', () => {
+    for (const box of boxes) box.checked = all.checked;
+    update();
+  });
+  $('#repair-worn').addEventListener('click', () => {
+    boxes.forEach((box, i) => { box.checked = candidates[i].condition <= 80; });
+    update();
+  });
+  dialog.querySelector('.repair-list').addEventListener('change', update);
+  update();
+}
+
 function groupUpgradeDialog(id) {
   const quote = game.groupUpgradeQuote(state, id);
   if (!quote.duration) return;
@@ -1236,11 +1313,7 @@ function reviewDialog() {
 function chooseCell(point, checkBuilding = false, event = null) {
   if (!state && !placement) return;
   if (expansion) {
-    const { size } = CAMPUS_EXPANSION;
-    handleAction('toggle-parcel', parcelKey({
-      x: Math.floor(point.x / size) * size,
-      y: Math.floor(point.y / size) * size,
-    }));
+    handleAction('toggle-parcel', parcelAt(point));
     return;
   }
   if (pavingEdit) {
@@ -1249,6 +1322,16 @@ function chooseCell(point, checkBuilding = false, event = null) {
       pavingEdit.end = null;
     } else {
       pavingEdit.end = point;
+    }
+    hover = null;
+  } else if (placement?.sites) {
+    const existing = plannedSiteAt(point);
+    if (existing) {
+      placement.sites = placement.sites.filter(site => site !== existing);
+    } else {
+      const result = assessSite(point);
+      if (!result.ok) return toast(result.message);
+      placement.sites.push({ ...point, type: placement.type, rotation: placement.rotation });
     }
     hover = null;
   } else if (placement) {
@@ -1367,6 +1450,25 @@ function handleAction(action, id) {
     case 'facility':
       placement = { type: id, point: null, rotation: 0 };
       break;
+    case 'toggle-batch': {
+      if (!state || !placement) return;
+      if (placement.sites) {
+        const last = placement.sites.at(-1);
+        placement.point = last ? { x: last.x, y: last.y } : null;
+        if (last) placement.rotation = last.rotation;
+        delete placement.sites;
+      } else {
+        const keep = placement.point && assessSite(placement.point).ok;
+        placement.sites = keep ? [{ ...placement.point, type: placement.type, rotation: placement.rotation }] : [];
+        placement.point = null;
+      }
+      hover = null;
+      break;
+    }
+    case 'undo-site':
+      placement?.sites?.pop();
+      hover = null;
+      break;
     case 'rotate-building':
       if (!placement) return;
       placement.rotation = (placement.rotation + 1) % 4;
@@ -1390,15 +1492,17 @@ function handleAction(action, id) {
       return;
     }
     case 'confirm-build': {
-      if (!placement?.point) return;
-      const result = game.startBuilding(state, placement.type, placement.point.x, placement.point.y, activeCampus, placement.rotation);
+      if (!placement?.point && !placement?.sites?.length) return;
+      const sites = placement.sites ?? [{ ...placement.point, rotation: placement.rotation }];
+      const result = game.startBatchConstruction(state, placement.type, sites, activeCampus);
       if (!result.ok) { toast(result.message); return; }
-      selected = result.building.id;
+      const last = result.buildings.at(-1);
+      selected = last.id;
       placement = null;
       hover = null;
       buildMenu = false;
       save();
-      toast(FACILITIES[result.building.type].name + ' 착공');
+      toast(FACILITIES[last.type].name + (sites.length > 1 ? ' ' + sites.length + '개 일괄 착공' : ' 착공'));
       break;
     }
     case 'switch-campus': {
@@ -1460,6 +1564,8 @@ function handleAction(action, id) {
     case 'upgrade': upgradeDialog(id); return;
     case 'upgrade-group': groupUpgradeDialog(Number(id)); return;
     case 'maintain': maintenanceDialog(id); return;
+    case 'maintain-all': batchMaintenanceDialog(state.buildings); return;
+    case 'maintain-group': batchMaintenanceDialog(game.buildingGroup(state, Number(id)), true); return;
     case 'exterior-single': exteriorDialog(id, true); return;
     case 'exterior': exteriorDialog(id); return;
     case 'budget': budgetDialog(id); return;
@@ -1541,6 +1647,64 @@ mapFrame.addEventListener('wheel', (event) => {
     y: event.clientY - rect.top - rect.height / 2,
   });
 }, { passive: false });
+// Claim strokes starting on purchasable land before the camera begins panning.
+// Capture on the frame so release doesn't also click the canvas or a marker.
+mapFrame.addEventListener('pointerdown', event => {
+  if (!map || !expansion || event.button !== 0 || event.shiftKey || !event.isPrimary || parcelDrag) return;
+  const marker = event.target.closest('.parcel-marker');
+  if (!marker && event.target !== canvas) return;
+  const available = new Set(mapScene.options.parcels.map(parcelKey));
+  const key = marker?.dataset.id ?? parcelAt(map.cell(event.clientX, event.clientY));
+  if (!available.has(key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  mapFrame.setPointerCapture(event.pointerId);
+  const add = !expansion.has(key);
+  parcelDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, add, available,
+    selection: expansion, before: new Set(expansion), moved: false };
+  if (add) expansion.add(key);
+  else expansion.delete(key);
+  renderCampus();
+}, true);
+
+function extendParcelDrag(event) {
+  const stroke = parcelDrag;
+  if (stroke?.id !== event.pointerId || stroke.selection !== expansion) return;
+  const dx = event.clientX - stroke.x, dy = event.clientY - stroke.y;
+  const distance = Math.hypot(dx, dy);
+  if (!stroke.moved && distance < 5) return;
+  stroke.moved = true;
+  const count = expansion.size;
+  // Sample between events so fast strokes don't skip small plots at low zoom.
+  const steps = Math.ceil(distance / 4);
+  for (let i = 1; i <= steps; i++) {
+    const key = parcelAt(map.cell(stroke.x + dx * i / steps, stroke.y + dy * i / steps));
+    if (!stroke.available.has(key)) continue;
+    if (stroke.add) expansion.add(key);
+    else expansion.delete(key);
+  }
+  stroke.x = event.clientX;
+  stroke.y = event.clientY;
+  if (count !== expansion.size) renderCampus();
+}
+mapFrame.addEventListener('pointermove', extendParcelDrag);
+mapFrame.addEventListener('pointerup', event => {
+  if (parcelDrag?.id !== event.pointerId) return;
+  extendParcelDrag(event);
+  parcelDrag = null;
+});
+function cancelParcelDrag(event) {
+  if (parcelDrag?.id !== event.pointerId) return;
+  const { selection, before } = parcelDrag;
+  parcelDrag = null;
+  if (selection === expansion) {
+    expansion = before;
+    renderCampus();
+  }
+}
+mapFrame.addEventListener('pointercancel', cancelParcelDrag);
+mapFrame.addEventListener('lostpointercapture', cancelParcelDrag);
+
 mapFrame.addEventListener('pointerdown', (event) => {
   if (map?.controls || event.button !== 1) return;
   event.preventDefault();

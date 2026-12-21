@@ -1191,7 +1191,7 @@ export function makeCampus(canvas, terrainCanvas = null) {
   }
 
   function draw(state, { grid = GRID, owns = (x, y) => x < grid.width && y < grid.height,
-    parcels = [], zoom = 1, pan = { x: 0, y: 0 }, selected = null, preview = null, cursor = null,
+    parcels = [], zoom = 1, pan = { x: 0, y: 0 }, selected = null, preview = null, planned = [], cursor = null,
     selectedIds = [selected], walkers = [], vehicles = [], paving = [], pavingPreview = null, landRevision,
     night = 0, sunset = 0 } = {}) {
     const rect = canvas.getBoundingClientRect();
@@ -1298,6 +1298,11 @@ export function makeCampus(canvas, terrainCanvas = null) {
         context.fillRect(0, 0, width, height);
       }
       context.restore();
+    }
+    for (const site of planned) {
+      const spec = buildingSpec(site);
+      drawPoly(quad(site.x, site.y, spec.width, spec.height), '#3388cbbf', '#e0f5ff', 2.2);
+      drawDirection(site);
     }
     if (pavingPreview) {
       const fill = pavingPreview.ok ? (pavingPreview.remove ? '#eac48496' : '#cde7b5a8') : '#c85d55a8';

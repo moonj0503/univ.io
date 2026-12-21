@@ -147,6 +147,7 @@ strong, .number { font-variant-numeric: tabular-nums; }
 [data-group="transport"] { --group: #566064; }
 [data-group="landscape"] { --group: #58744a; }
 .parcel-marker {
+  touch-action: none; user-select: none;
   position: absolute; transform: translate(-50%, -50%); pointer-events: auto;
   width: 30px; height: 30px; padding: 0; border: 1px solid #76614d; border-radius: 50%;
   background: var(--paper); color: var(--espresso); font-weight: 800;
@@ -284,6 +285,13 @@ dialog::backdrop { background: #30241d80; }
   background: linear-gradient(to bottom, var(--roof) 35%, var(--wall) 35%);
 }
 .exterior-option small { display: block; color: var(--muted); font-weight: 500; }
+.repair-tools, .dialog-body .repair-tools label { display: flex; align-items: center; gap: 8px; margin: 0; }
+.repair-tools { justify-content: space-between; padding: 6px 0; }
+.repair-list { max-height: min(34vh, 320px); overflow-y: auto; border-top: 1px solid var(--edge); }
+.dialog-body .repair-row { grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; margin: 0; padding: 12px 2px; border-bottom: 1px solid var(--edge); cursor: pointer; }
+.repair-row span:last-child { text-align: right; }
+.repair-row small { display: block; margin-top: 4px; font-size: .73rem; font-weight: 500; color: var(--muted); }
+.dialog-body input[type="checkbox"] { width: 17px; min-height: 17px; margin: 0; accent-color: var(--brick); cursor: pointer; }
 .dialog-body input[type="radio"] { width: auto; min-height: 0; margin: 0; accent-color: var(--brick); }
 .dialog-error { color: var(--brick-deep) !important; margin-top: 10px; }
 .toast {

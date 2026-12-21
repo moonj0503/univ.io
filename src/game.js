@@ -606,10 +606,9 @@ export function assessPlacement(state, type, x, y, campus = 1, rotation = 0) {
     }
   }
   if (type === 'hospital') {
-    const hospitals = state.buildings.filter((building) => building.type === type);
-    if (hospitals.length && !hospitals.some((building) =>
-      (building.campus ?? 1) === campus && sharesBuildingEdge({ type, x, y }, building))) {
-      return failure('기존 대학병원과 같은 캠퍼스에서 변을 맞대어 지어 주세요.');
+    const hospitals = campusBuildings(state, campus).filter(building => building.type === type);
+    if (hospitals.length && !hospitals.some(building => sharesBuildingEdge({ type, x, y }, building))) {
+      return failure('이 캠퍼스의 기존 대학병원과 변을 한 칸 이상 맞대어 지어 주세요.');
     }
   }
   if (state.cash < constructionCost(type, state)) return failure('공사비가 부족합니다.');
@@ -629,6 +628,30 @@ export function startBuilding(state, type, x, y, campus = 1, rotation = 0) {
   if (type === 'hospital') building.footprintHeight = spec.height;
   state.buildings.push(building);
   return { ok: true, building };
+}
+
+// Stage in placement order so later hospital wings can connect to earlier ones.
+// startBuilding mutates only the new records, the ledger and these top-level fields.
+export function assessBatchConstruction(state, type, sites, campus = 1) {
+  if (!Array.isArray(sites) || !sites.length) return failure('건설할 위치를 선택해 주세요.');
+  const trial = { ...state, current: { ...state.current }, buildings: [...state.buildings] };
+  const buildings = [];
+  for (const site of sites) {
+    const result = startBuilding(trial, type, site?.x, site?.y, campus, site?.rotation);
+    if (!result.ok) return result;
+    buildings.push(result.building);
+  }
+  return { ok: true, buildings, cost: round(state.cash - trial.cash) };
+}
+
+export function startBatchConstruction(state, type, sites, campus = 1) {
+  const result = assessBatchConstruction(state, type, sites, campus);
+  if (!result.ok) return result;
+  state.cash = round(state.cash - result.cost);
+  state.current.capital = round(state.current.capital + result.cost);
+  state.nextBuilding += result.buildings.length;
+  state.buildings.push(...result.buildings);
+  return result;
 }
 
 export function demolishBuilding(state, id) {
@@ -789,15 +812,40 @@ function maintenanceQuote(building, condition) {
   return { cost: Math.ceil(cost), duration: 35 + Math.floor(wear * 1.15) };
 }
 
-export function startMaintenance(state, id) {
-  const building = state.buildings.find((item) => item.id === id);
-  const order = nextMaintenance(state, building);
-  if (!order) return failure('지금은 이 시설의 보수를 시작할 수 없습니다.');
-  if (state.cash < order.cost) return failure('시설 보수비가 부족합니다.');
-  state.cash = round(state.cash - order.cost);
-  state.current.capital = round(state.current.capital + order.cost);
-  building.maintenance = { startDay: state.day, completeDay: state.day + order.duration, cost: order.cost };
+export function batchMaintenanceQuote(state, ids) {
+  if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) return null;
+  const byId = new Map(state.buildings.map(b => [b.id, b]));
+  const entries = [];
+  for (const id of ids) {
+    const building = byId.get(id);
+    const order = nextMaintenance(state, building);
+    if (!order) return null;
+    entries.push({ id, ...order });
+  }
+  return { entries, cost: sum(entries.map(entry => entry.cost)),
+    completeDay: state.day + Math.max(...entries.map(entry => entry.duration)) };
+}
+
+export function startBatchMaintenance(state, approved) {
+  const ids = Array.isArray(approved?.entries) ? approved.entries.map(entry => entry?.id) : null;
+  const quote = batchMaintenanceQuote(state, ids);
+  if (!quote || JSON.stringify(quote) !== JSON.stringify(approved)) {
+    return failure('보수 대상이나 견적이 바뀌었습니다. 다시 선택해 주세요.');
+  }
+  if (state.cash < quote.cost) return failure('시설 보수비가 부족합니다.');
+  const byId = new Map(state.buildings.map(b => [b.id, b]));
+  state.cash = round(state.cash - quote.cost);
+  state.current.capital = round(state.current.capital + quote.cost);
+  for (const { id, duration, cost } of quote.entries) {
+    byId.get(id).maintenance = { startDay: state.day, completeDay: state.day + duration, cost };
+  }
   return success;
+}
+
+export function startMaintenance(state, id) {
+  const quote = batchMaintenanceQuote(state, [id]);
+  if (!quote) return failure('지금은 이 시설의 보수를 시작할 수 없습니다.');
+  return startBatchMaintenance(state, quote);
 }
 
 export function editCollege(state, id, change) {

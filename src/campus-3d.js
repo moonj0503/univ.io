@@ -145,7 +145,7 @@ export function makeCampus3D(canvas, refresh, context) {
       renderer.shadowMap.needsUpdate = true;
       revision = key;
     }
-    const { preview, pavingPreview, parcels, selectedIds, cursor } = options;
+    const { preview, planned = [], pavingPreview, parcels, selectedIds, cursor } = options;
     const stamp = options.overlayRevision;
     if (stamp !== overlayKey) {
       const { box, finish, select } = batch(overlay);
@@ -175,16 +175,19 @@ export function makeCampus3D(canvas, refresh, context) {
             pavingPreview.ok ? (pavingPreview.remove ? 0xffb658 : 0x5ecfa0) : 0xe64a45,
             true,
           );
-      if (preview) {
+      function drawSite(preview, color) {
         const { width: w, height: d } = buildingSpec(preview);
-        outline(preview.x, preview.y, w, d, preview.ok ? 0x37bb8a : 0xe25043, true);
+        outline(preview.x, preview.y, w, d, color, true);
         const x = preview.x + w / 2, z = preview.y + d / 2;
         select(null, preview, x, z);
         const tip = z + FACILITIES[preview.type].height / 2 - .1;
         box(0xffffff, x, .15, tip - .32, .1, .04, .58);
         for (const j of [-1, 1]) box(0xffffff, x + j * .12, .15, tip - .14, .1, .04, .4, -j * Math.PI / 4);
         select(null);
-      } else if (cursor) outline(cursor.x, cursor.y, 1, 1, 0xffda67);
+      }
+      for (const site of planned) drawSite(site, 0x3388cb);
+      if (preview) drawSite(preview, preview.ok ? 0x37bb8a : 0xe25043);
+      else if (cursor) outline(cursor.x, cursor.y, 1, 1, 0xffda67);
       finish();
       overlayKey = stamp;
     }
