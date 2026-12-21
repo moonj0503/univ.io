@@ -29,7 +29,7 @@ export function site(building, day) {
       arts: 4,
       education: 5,
     }[building.type] ?? 2;
-  const cap = ['brick', 'stone'].includes(building.exterior) ? 5 : 0;
+  const cap = { brick: 6, stone: 8 }[building.exterior] ?? 0;
   const rise = works
     ? 0.45
     : group === 'landscape'

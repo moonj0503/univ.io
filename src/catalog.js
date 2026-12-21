@@ -18,13 +18,13 @@ export const AMENITIES = ['welfare', 'lake', 'garden', 'plaza', 'union'];
 export const DEFAULT_EXTERIOR = 'concrete';
 export const EXTERIOR_COMBO_POINTS = .1;
 export const EXTERIORS = {
-  concrete: { name: '콘크리트형', shape: '넓은 기단 · 깊게 들어간 입구 · 평지붕', costPerTile: 0, preference: 0,
+  concrete: { name: '콘크리트형', shape: '엇갈린 테라스 · 깊은 현관 · 옥상 정원', costPerTile: 0, preference: 0,
     walls: ['#a6a49e', '#787b7d', '#b8b6ad'], roof: ['#727678', '#555c60', '#8e9290'] },
-  glass: { name: '유리형', shape: '층마다 같은 면적 · 연속된 유리 외벽 · 평지붕', costPerTile: 10, preference: .1,
+  glass: { name: '유리형', shape: '곡면 유리 외벽 · 수직 창틀 · 평지붕', costPerTile: 10, preference: .1,
     walls: ['#67889c', '#476675', '#a2bcc4'], roof: ['#8aa7b4', '#567a8c', '#7796a1'] },
-  brick: { name: '벽돌형', shape: '긴 벽돌 본체 · 교차 박공과 돌출 현관', costPerTile: 20, preference: .2,
+  brick: { name: '벽돌형', shape: '쌍박공 · 원형 창 · 벽돌 굴뚝', costPerTile: 20, preference: .2,
     walls: ['#aa6954', '#854f3d', '#c68b6b'], roof: ['#86483c', '#63342e', '#a06149'] },
-  stone: { name: '석조형', shape: '아치 현관 · 석재 외벽 · 사면 경사지붕', costPerTile: 30, preference: .3,
+  stone: { name: '석조형', shape: '아치 현관 · 석탑 · 사면 경사지붕', costPerTile: 30, preference: .3,
     walls: ['#dfd0b1', '#ac9a80', '#eee2c8'], roof: ['#5c5d66', '#3f414a', '#747782'] },
 };
 export const FACILITY_GROUPS = {

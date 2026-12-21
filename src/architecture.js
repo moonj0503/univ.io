@@ -303,10 +303,14 @@ const solid = new T.MeshLambertMaterial({ vertexColors: true });
 const lights = new T.MeshStandardMaterial({ color: 0xffde86 });
 const winterRoof = new T.Color(0xe7eef5);
 const slate = roof.map;
+const terraceRoof = new T.MeshLambertMaterial();
+const glassRoof = new T.MeshLambertMaterial();
 const cache = new Map();
 let winter = false;
 export function setSeason(season) {
   winter = season === 3;
+  terraceRoof.color.set(winter ? 0xe5edf3 : 0xd4d2c9);
+  glassRoof.color.set(winter ? 0xe5edf3 : 0x648593);
   const colors = [
     [0xffcacc, 0xd6f281, 0x9dda69, 0xfba5a9, 0xe4ef94],
     [0x799852, 0xcad66e, 0x97b341, 0x639350, 0xbed675],
@@ -347,13 +351,13 @@ function compile(key, build) {
   cache.set(key, result);
   return result;
 }
-function gable(w, d, y, h) {
+function gable(w, d, y, h, wall = brick) {
   const shape = new T.Shape();
   shape.moveTo(-w / 2, 0);
   shape.lineTo(w / 2, 0);
   shape.lineTo(0, h);
   shape.closePath();
-  place(new T.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false }), brick, 0, y, -d / 2);
+  place(new T.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false }), wall, 0, y, -d / 2);
   for (const j of [-1, 1])
     place(
       unit,
@@ -367,69 +371,144 @@ function gable(w, d, y, h) {
       -j * Math.atan2(h, w / 2),
     );
 }
-function academic(style, floors, detail) {
-  const glazed = style === 'glass',
-    masonry = style === 'stone',
-    red = style === 'brick';
-  const height = 4.5 * floors;
-  box(base, 0, 0.38, 0, 38.6, 0.76, 16.4);
+// All shells share the door axis and floor datum used by facility landmarks.
+function terraces(floors, detail) {
+  const slab = 0xd4d2c9;
   for (let f = 0; f < floors; f++) {
-    const y = f * 4.5 + 2.65,
-      w = 38,
-      d = 16;
-    box(red ? brick : glazed ? panes[1] : masonry ? stone : 0xb6b5ad, 0, y, 0, w, 4.52, d);
-    box(glazed ? metal : trim, 0, y + 2.18, 0, w + 0.74, 0.27, d + 0.75);
+    const y = f * 4.5 + 0.45;
+    const x = f % 2 ? 1.6 : -1.6;
+    box(panes[1], x, y + 2.2, 0, 33, 4.4, 15.6);
+    box(slab, x, y + 3.78, 0, 36.5, 1.45, 17.8);
+    if (f === floors - 1) box(terraceRoof, x, y + 4.55, 0, 36.5, 0.1, 17.8);
+    box(metal, x, y + 2.99, 0, 36, 0.16, 17.5);
+    for (const j of [-1, 1]) {
+      box(0xb6b5ad, x + j * 15.4, y + 1.5, 0, 2.5, 3, 16.5);
+      if (detail) for (let k = -6; k <= 6; k++)
+        box(metal, x + k * 2.1, y + 1.5, j * 7.84, 0.11, 3, 0.14);
+    }
+  }
+  const top = floors * 4.5 + 0.45;
+  box(slab, -9, top / 2, -5, 6, top, 9);
+  for (const x of [-11, 11]) {
+    box(base, x, top + 0.4, -6, 10, 0.8, 3);
+    box(0x688353, x, top + 1, -6, 9.6, 0.56, 2.6);
+  }
+  box(slab, 0, 4.82, 9.7, 13, 1, 4.2);
+  for (const j of [-1, 1]) box(slab, j * 5.6, 2.2, 10, 1.5, 4.4, 3.4);
+}
+
+function glassWings(floors, detail) {
+  const h = floors * 4.5 + 0.45;
+  const silver = 0xc9dce1;
+  box(panes[1], 0, h / 2, 0, 24, h, 15);
+  for (const j of [-1, 1]) {
+    const x = j * 12;
+    place(new T.CylinderGeometry(7.5, 7.5, h, 32), panes[0], x, h / 2, 0);
+    for (let f = 1; f <= floors; f++) {
+      const y = f * 4.5 + 0.45;
+      place(new T.CylinderGeometry(7.72, 7.72, 0.32, 32), silver, x, y, 0);
+      if (j === 1) box(silver, 0, y, 0, 24, 0.32, 15.44);
+    }
+    place(new T.CylinderGeometry(7.24, 7.24, 0.1, 32), glassRoof, x, h + 0.2, 0);
+    const n = detail ? 12 : 6;
+    for (let k = 0; k <= n; k++) {
+      const a = k * pi / n;
+      side(x + j * 7.55 * Math.sin(a), 7.55 * Math.cos(a), j * a,
+        () => box(silver, 0, h / 2, 0, 0.19, h, 0.58));
+    }
+    for (let k = -5; k <= 5; k++) box(metal, k * 2, h / 2, j * 7.56, 0.14, h, 0.2);
+  }
+  box(glassRoof, 0, h + 0.2, 0, 24, 0.1, 14.48);
+  box(panes[0], 0, h / 2, 8, 8, h, 1.5);
+  for (const x of [-4, 4]) box(silver, x, h / 2, 8.5, 0.45, h, 1.8);
+  box(0x699fb2, 0, 4.65, 10, 10.6, 0.25, 3.8);
+}
+
+function historicWings(style, floors, detail, distant) {
+  const red = style === 'brick';
+  const h = floors * 4.5 + 0.45;
+  const wall = red ? brick : stone;
+  if (distant) {
+    for (let f = 0; f < floors; f++)
+      box(wallMaterial(style), 0, 2.7 + f * 4.5, 0, 38, 4.5, 16);
+  } else {
+    box(wall, 0, h / 2, 0, 38, h, 16);
     for (let i = 0; i < 4; i++) {
-      const span = i % 2 ? d : w;
-      side(i === 1 ? w / 2 : i === 3 ? -w / 2 : 0, i === 0 ? d / 2 : i === 2 ? -d / 2 : 0, (i * pi) / 2, () => {
-        const n = Math.floor(span / (glazed ? 2.5 : 3.35)),
-          step = span / n;
+      const n = i % 2 ? 4 : 11;
+      side([0, 19, 0, -19][i], [8, 0, -8, 0][i], i * pi / 2, () => {
         for (let k = 0; k < n; k++) {
-          const x = (k - (n - 1) / 2) * step;
-          if (i === 0 && !f && Math.abs(x) < 3) continue;
-          if (glazed) {
-            box(panes[k % 2], x, y, 0.08, step - 0.08, 4.14, 0.14);
-            box(0xb7c4c9, x - step / 2, y, 0.14, 0.1, 4.32, 0.22);
-            box(metal, x, y - 0.83, 0.15, step, 0.09, 0.12);
-          } else if (detail) windowBay(x, y, 1.21);
-          else box(panes[k % 2], x, y, 0.1, 1.88, 2.8, 0.2);
+          const x = (k - (n - 1) / 2) * (i % 2 ? 3.8 : 3.4);
+          if (!i && Math.abs(x) > (red ? 8 : 13)) continue;
+          for (let f = 0; f < floors; f++) {
+            if (!i && !f && Math.abs(x) < 3) continue;
+            windowBay(x, 2.65 + f * 4.5, red ? 1 : 1.2);
+          }
         }
       });
     }
   }
+  band(38, 16, h - 0.2);
   if (red) {
-    side(0, 0, pi / 2, () => gable(16.5, 38.5, height + 0.42, 4.45));
-    side(0, 5, 0, () => gable(10, 10, height + 0.45, 4.8));
-  } else if (masonry) {
-    hip(39, 17, height + 0.45, 3.8);
-    side(0, 8.1, 0, portal);
-    return;
+    side(0, 0, pi / 2, () => gable(16.5, 38.5, h, 4.3));
+    for (const j of [-1, 1]) {
+      side(j * 13, 4, 0, () => {
+        box(brick, 0, h / 2, 4, 10.4, h, 3.6);
+        gable(10.6, 11.8, h, 5);
+        place(new T.CircleGeometry(1.27, 24), trim, 0, h + 1.85, 5.96);
+        place(new T.CircleGeometry(0.94, 24), panes[1], 0, h + 1.85, 6);
+        for (let f = 0; f < floors; f++) {
+          box(trim, 0, f * 4.5 + 1, 5.89, 8, 0.28, 0.36);
+          for (const x of [-2.7, 0, 2.7]) box(panes[1], x, f * 4.5 + 2.65, 5.86, 1.7, 3, 0.16);
+        }
+      });
+      box(brick, j * 17, h + 2.9, -4, 1.8, 6, 2);
+      box(trim, j * 17, h + 5.9, -4, 2.2, 0.45, 2.4);
+    }
+    side(0, 9.7, 0, () => gable(8, 3.9, 4.55, 2.8));
+    for (const j of [-1, 1]) box(brick, j * 3.4, 2.3, 10.5, 0.86, 4.6, 0.86);
   } else {
-    box(metal, 0, height + 0.51, 0, 38, 0.2, 16);
-
-    for (const x of [-11, 11]) {
-      box(0xd1d2cc, x, height + 1, 0, 4, 0.91, 3);
-      box(metal, x, height + 1.5, 0, 3, 0.12, 2);
+    hip(39, 17, h, 3.8);
+    side(0, 8.1, 0, portal);
+    for (const j of [-1, 1]) {
+      side(j * 16, 6.6, 0, () => {
+        box(stone, 0, h / 2 + 1.3, 0, 6.4, h + 2.6, 6.4);
+        band(6.4, 6.4, h + 2.55);
+        hip(7.3, 7.3, h + 2.6, 5.2);
+        for (let i = -1; i <= 1; i++)
+          side(i * 3.2, i ? 0 : 3.2, i * pi / 2, () => {
+            for (const x of [-1.4, 0, 1.4]) box(metal, x, h + 1.1, 0.1, 0.75, 1.55, 0.16);
+            for (const x of [-2.75, 2.75]) box(trim, x, h / 2, 0.12, 0.56, h, 0.42);
+            for (let f = 0; f < floors; f++)
+              box(panes[1], 0, 2.75 + f * 4.5, 0.06, 1.5, 3.24, 0.18);
+          });
+      });
     }
   }
-  box(metal, 0, 2.31, 8.23, 6.8, 4.53, 0.54);
+}
+
+function academic(style, floors, detail, distant) {
+  box(base, 0, 0.38, 0, 38.6, 0.76, 16.4);
+  if (style === 'glass') glassWings(floors, detail);
+  else if (style === 'concrete') terraces(floors, detail);
+  else historicWings(style, floors, detail, distant);
+  if (style === 'stone') return;
+  const z = style === 'glass' ? 8.95 : 8.53;
   for (const j of [-1, 1]) {
-    box(panes[0], j * 1.22, 2.16, 8.53, 2.23, 3.65, 0.23);
-    box(gold, j * 0.24, 2, 8.7, 0.09, 0.9, 0.13);
-    box(red ? brick : trim, j * 3.13, 2.26, 10, 0.57, 4.54, 0.57);
+    box(panes[0], j * 1.22, 2.16, z, 2.23, 3.65, 0.23);
+    box(gold, j * 0.24, 2, z + 0.17, 0.09, 0.9, 0.13);
   }
-  box(glazed ? metal : trim, 0, 4.7, 9.52, 8.1, 0.54, 3.65);
-  box(lights, 0, 4.4, 9.7, 5, 0.12, 0.19);
+  box(metal, 0, 2.15, z - 0.14, 5.42, 4.1, 0.24);
+  box(lights, 0, 4.2, z, 5, 0.12, 0.19);
 }
 export function architecture(type, style, level, tall, detail, distant) {
   const floors = 3 + Number(tall) + level - 1;
   const clock = type === 'main' && style === 'stone';
-  const shell = distant
-    ? distantHall(style, floors, clock)
-    : compile([style, clock, floors, detail].join('/'), () => {
+  const shell = distant && clock
+    ? distantStoneHall()
+    : compile([style, clock, floors, detail, distant].join('/'), () => {
         fine = detail;
         if (clock) stoneHall();
-        else academic(style, floors, detail);
+        else academic(style, floors, detail, distant);
       });
   const features = compile(['feature', type, style, floors].join('/'), () => landmarks(type, style, floors));
   return [...shell, ...features];
@@ -462,21 +541,16 @@ function wallMaterial(style) {
   farWalls.set(style, mat);
   return mat;
 }
-function distantHall(style, floors, clock) {
-  return compile(['far', style, floors, clock].join('/'), () => {
-    const count = clock ? 3 : floors;
-    const h = clock ? 4 : 4.5;
-    for (let f = 0; f < count; f++) box(wallMaterial(style), 0, (f + 0.5) * h, 0, 38, h, 16);
-    if (style === 'stone') {
-      hip(39, 16.6, count * h, 3.6);
-      if (clock) {
-        box(stone, 0, 9.5, 0, 8.3, 19, 13);
-        side(0, 0, pi / 2, () => hip(14, 9, 19, 4.5));
-        place(new T.CircleGeometry(1.9, 16), dial, 0, 16, 6.55);
-      }
-    } else if (style === 'brick') side(0, 0, pi / 2, () => gable(16.5, 38.5, count * h, 4.5));
-    else box(metal, 0, count * h + 0.1, 0, 39, 0.25, 17);
-    box(metal, 0, 2.5, 8.1, 5, 5, 0.32);
+function distantStoneHall() {
+  return compile('far/stoneHall', () => {
+    for (const j of [-1, 1]) side(j * 11.55, 0, 0, () => {
+      for (let f = 0; f < 3; f++) box(wallMaterial('stone'), 0, 2 + f * 4, 0, 15, 4, 10);
+      hip(15.94, 10.94, 12, 3.55);
+    });
+    box(stone, 0, 9.5, 0, 8.3, 19, 13);
+    side(0, 0, pi / 2, () => hip(14, 9, 19, 4.5));
+    place(new T.CircleGeometry(1.9, 16), dial, 0, 16, 6.55);
+    box(metal, 0, 2.5, 6.6, 5, 5, 0.32);
   });
 }
 // Facility identity is independent of exterior material, including at campus scale.
@@ -504,7 +578,11 @@ function landmarks(type, style, floors) {
     case 'main':
       if (stonework) break;
       pavilion(0, 9, 9);
-      side(0, 0, pi / 2, () => hip(10, 9.7, roofY + 9, 3));
+      if (style === 'brick') gable(9.8, 10, roofY + 9, 3);
+      else if (style === 'glass') {
+        for (const j of [-1, 1]) box(trim, j * 4.4, roofY + 5.3, 4.6, 0.36, 10.6, 0.38);
+        box(0x699fb2, 0, roofY + 10.6, 0, 10.5, 0.42, 10.5);
+      } else box(trim, 0, roofY + 9.6, 0, 11, 0.68, 11);
       place(new T.CircleGeometry(2.43, 36), gold, 0, roofY + 5, 4.78);
       place(new T.CircleGeometry(2.22, 36), dial, 0, roofY + 5, 4.84);
       portico(4, 13, 9);
@@ -518,12 +596,15 @@ function landmarks(type, style, floors) {
       break;
     case 'library':
       for (let i = -1; i <= 1; i++) skylight(i * 10, 0, 7.8, 10, 1.55);
-      for (let j = -8; j <= 8; j++) if (Math.abs(j) > 1) post(j * 2.16, 8.8, roofY, 0xb48858);
+      for (const j of [-1, 1]) {
+        box(trim, j * 10.8, roofY, 8.2, 14.5, 0.45, 4.2);
+        for (let k = 2; k <= 8; k++) post(j * k * 2.16, 9.98, roofY, 0xb48858);
+      }
       break;
     case 'dorm':
       for (let f = 0; f < floors; f++)
         for (const j of [-1, 1]) {
-          box(trim, j * 11.6, 1 + 4.5 * f, 9.2, 14.5, 0.38, 2.86);
+          box(trim, j * 11.6, 1 + 4.5 * f, 8.4, 14.5, 0.38, 4.46);
           box(0x597584, j * 11.6, 1.85 + 4.5 * f, 10.55, 14.5, 1.2, 0.18);
           for (const x of [5, 9.4, 13.8, 18.2]) box(trim, j * x, 2.62 + 4.5 * f, 9.25, 0.28, 4.44, 2.8);
         }
@@ -543,8 +624,8 @@ function landmarks(type, style, floors) {
       break;
     case 'welfare':
       for (const j of [-1, 1]) {
-        place(new T.CylinderGeometry(3.1, 3.1, roofY, 24), panes[0], j * 14, roofY / 2, 7);
-        place(new T.CylinderGeometry(3.36, 3.36, 0.6, 24), trim, j * 14, roofY, 7);
+        place(new T.CylinderGeometry(3.1, 3.1, roofY, 24), panes[0], j * 14, roofY / 2, 8.6);
+        place(new T.CylinderGeometry(3.36, 3.36, 0.6, 24), trim, j * 14, roofY, 8.6);
       }
       break;
     case 'union':
@@ -557,7 +638,7 @@ function landmarks(type, style, floors) {
     case 'alumniCenter':
       portico(6, 23, 9.7);
       hip(26, 6, roofY, 4);
-      for (const j of [-1, 1]) box(0x7f3043, j * 14, roofY / 2, 8.68, 2.5, roofY - 2, 0.12);
+      for (const j of [-1, 1]) box(0x7f3043, j * 14, roofY / 2, 10.12, 2.5, roofY - 2, 0.12);
       break;
     case 'extensionCenter':
       for (let i = 0; i < 3; i++) pavilion((i - 1) * 10, 9, 4 + i * 2);
@@ -578,8 +659,8 @@ function landmarks(type, style, floors) {
       break;
     case 'law':
       portico(8, 32, roofY);
-      gable(35, 7, roofY + 0.4, 5.25);
-      side(0, 9, 0, () => gable(35, 3.8, roofY + 0.4, 5.25));
+      if (style === 'brick') gable(35, 7, roofY + 0.4, 5.25);
+      side(0, 9, 0, () => gable(35, 3.8, roofY + 0.4, 5.25, surface));
       break;
     case 'business':
       pavilion(7, 19, 7.4);
@@ -591,7 +672,7 @@ function landmarks(type, style, floors) {
       box(metal, 9, roofY + 7, 0, 0.88, 6.1, 1.36);
       break;
     case 'engineering':
-      for (let i = -1; i <= 1; i++) side(i * 11, 0, 0, () => gable(10.8, 15, roofY, 5));
+      for (let i = -1; i <= 1; i++) side(i * 11, 0, 0, () => gable(10.8, 15, roofY, 5, surface));
       for (const x of [-16, -13]) place(new T.CylinderGeometry(0.62, 1, 9, 12), metal, x, roofY + 4, -4);
       break;
     case 'information':
@@ -600,6 +681,14 @@ function landmarks(type, style, floors) {
         box(0x315a7c, i * 6.7, y + 1.34, 0, 5.55, 0.16, 11.7);
         for (const z of [-4, -2, 0, 2, 4]) box(trim, i * 6.7, y + 1.45, z, 5.5, 0.06, 0.1);
       }
+      break;
+    case 'medicine':
+      for (const j of [-1, 1]) {
+        box(0x32766f, j * 8, roofY / 2, 10, 2.8, roofY, 0.72);
+        box(trim, j * 8, roofY - 2.4, 10.42, 2, 0.64, 0.2);
+        box(trim, j * 8, roofY - 2.4, 10.42, 0.64, 2, 0.2);
+      }
+      skylight(0, 0, 10, 12, 2);
       break;
     case 'health':
       skylight(0, 0, 27, 11, 3.5);

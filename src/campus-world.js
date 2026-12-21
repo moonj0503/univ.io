@@ -230,11 +230,6 @@ export function buildWorld(group, buildings, day, options, season, focus) {
     box(granite, x, 0.016, z, w - 0.08, 0.032, d - 0.12);
     model(architecture(b.type, style, level, tall, detail, distant), x, 0.03, z, sx, sy, sz);
     glow(x, 0.061, front - 0.11, 0.86);
-    if (!stone && snow && style !== 'brick') {
-      const roofHeight = (level + 2 + Number(tall)) * 4.5;
-      box(0xe5edf3, x, (roofHeight + (distant ? 0.35 : 0.8)) * sy + 0.03, z, 38 * sx, 0.017, 16 * sz);
-    }
-
     for (const j of [-1, 1]) {
       box(grass, x + j * w * 0.31, 0.079, front - 0.175, w * 0.32, 0.108, 0.17);
       if (!distant) tree(x + j * w * 0.39, front - 0.165, 0.65);
