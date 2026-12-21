@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as campus from '../src/campus.js';
+import { landscapePlan } from '../src/landscape.js';
 const { campusWalks, studentDistribution, studentPositions } = campus;
 
 const grid = { width: 8, height: 5 };
@@ -8,6 +9,52 @@ const owns = (x, y) => !(x === 3 && y < 4);
 const main = { id: 1, type: 'main', x: 0, y: 0, completeDay: 0 };
 const hall = { id: 2, type: 'hall', x: 5, y: 0, completeDay: 10 };
 const lake = { id: 3, type: 'lake', x: 4, y: 2, completeDay: 0 };
+
+test('준공된 조경에서만 산책하며 연결된 호수의 수면을 가로지르지 않는다', () => {
+  for (const type of ['lake', 'garden', 'plaza', 'forest']) {
+    const first = { ...lake, type, completeDay: 5 };
+    const group = [first, { ...first, id: 4, x: first.x + (['lake', 'plaza'].includes(type) ? 3 : 2), y: 3 }];
+    assert.deepEqual(campus.landscapeWalks(group, 4), []);
+    const paths = campus.landscapeWalks(group, 5);
+    assert.equal(paths.length, 1);
+    const { surfaces } = landscapePlan(group);
+    const water = surfaces.filter(p => p.kind === 'water');
+    const ground = surfaces.filter(p => ['grass', 'stone'].includes(p.kind));
+    const positions = new Set();
+    for (let t = 0; t < 44000; t += 100) {
+      const [p] = campus.studentPositions(paths, 1, t);
+      const contains = s => Math.abs(s.x - p.x) <= s.w / 2 && Math.abs(s.y - p.y) <= s.h / 2;
+      assert.ok(ground.some(contains));
+      assert.ok(!water.some(contains));
+      positions.add(Math.floor(p.x));
+    }
+    assert.ok(positions.size >= 4);
+  }
+});
+
+test('캠퍼스 경계에서 퇴장하고 빈 시간 후 다른 차종이 반대 차선으로 진입한다', () => {
+  const paving = [-2,-1,0,1].map(x => ({ x, y: 0, road: true }));
+  const routes = campus.vehicleRoutes(paving, [], 0, (x,y) => x >= -2 && x < 2 && y >= 0 && y < 5);
+  const at = ms => campus.vehiclePositions(routes, ms)[0];
+  assert.equal(at(0).dx, -1);
+  assert.ok(at(3399).x < -1.99);
+  assert.equal(at(3500), undefined);
+  assert.equal(at(4601).dx, 1);
+  assert.notEqual(at(0).y, at(4601).y);
+  assert.notEqual(at(0).color, at(4601).color);
+  assert.equal(new Set(Array.from({ length: 6 }, (_, i) => at(4600 * i + 100).kind)).size, 6);
+  const expanded = campus.vehicleRoutes(paving, [], 0, () => true);
+  assert.ok(campus.vehiclePositions(expanded, 3500).length);
+});
+
+test('한쪽만 외곽인 길은 내부에서 돌아와 출구에서 사라진다', () => {
+  const paving = [0,1,2,3].map(y => ({ x: 1, y, road: true }));
+  const routes = campus.vehicleRoutes(paving, [], 0, (x,y) => y >= 0);
+  const at = ms => campus.vehiclePositions(routes, ms)[0];
+  assert.ok(at(500).dy > 0 && at(5000).dy < 0);
+  assert.equal(at(6800), undefined);
+  assert.notEqual(at(0).kind, at(7900).kind);
+});
 
 test('an intercampus shuttle stops on both maps and is off-map between them', () => {
   const stop = { id: 9, type: 'shuttleStop', x: 0, y: 0 };

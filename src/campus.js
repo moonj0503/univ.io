@@ -1,4 +1,5 @@
 import { landscapePlan } from './landscape.js';
+import { crossingStripes, roadGate, walkwayPlan, walkwayWidth } from './walkway.js';
 import { buildingSpec, facing, plotPoint, EXTERIORS, FACILITIES, GRID, transportEntrance } from './catalog.js';
 import { buildingExteriorSummary, buildingGroups, isBuildingStructure } from './game.js';
 
@@ -174,6 +175,43 @@ export function campusWalks({ left = 0, top = 0, width, height }, owns, building
   return walks;
 }
 
+// Follow the outside of joined plots, including inside corners. The narrow lake
+// margin stays on the bank even where two plots share a continuous water surface.
+export function landscapeWalks(buildings, day) {
+  const routes = [];
+  for (const group of buildingGroups(buildings, day)) {
+    const first = group[0];
+    if (first.completeDay > day || FACILITIES[first.type].group !== 'landscape') continue;
+    const inset = first.type === 'forest' ? .5 : first.type === 'lake' ? .085 : .12;
+    const { edges } = landscapePlan(group);
+    const start = e => ({ x: e.x + e.dy / 2, y: e.y - e.dx / 2 });
+    const end = e => ({ x: e.x - e.dy / 2, y: e.y + e.dx / 2 });
+    const next = new Map();
+    for (const edge of edges) {
+      const key = cellKey(start(edge));
+      if (!next.has(key)) next.set(key, []);
+      next.get(key).push(edge);
+    }
+    const unused = new Set(edges);
+    for (const edge of unused) {
+      let current = edge;
+      const points = [];
+      do {
+        unused.delete(current);
+        const corner = end(current);
+        const options = next.get(cellKey(corner));
+        const following = options.find(e => e.dx === -current.dy && e.dy === current.dx) ?? options[0];
+        if (current.dx !== following.dx || current.dy !== following.dy)
+          points.push({ x: corner.x - inset * (current.dx + following.dx),
+            y: corner.y - inset * (current.dy + following.dy) });
+        current = following;
+      } while (unused.has(current));
+      routes.push({ ...studentRoute([], [...points, points[0]]), loop: true });
+    }
+  }
+  return routes;
+}
+
 function streetNetwork(paving) {
   const streets = new Map(paving.filter((cell) => cell.road).map((cell) => [cellKey(cell), cell]));
   const neighbors = (key) => {
@@ -183,7 +221,7 @@ function streetNetwork(paving) {
   return { streets, neighbors };
 }
 
-export function vehicleRoutes(paving, buildings, day) {
+export function vehicleRoutes(paving, buildings, day, owns = () => true) {
   const { streets, neighbors } = streetNetwork(paving);
   const entrances = new Map(buildings.filter((building) => building.type === 'parking' && building.completeDay <= day)
     .map((lot) => [cellKey(transportEntrance(lot)), lot]));
@@ -194,16 +232,20 @@ export function vehicleRoutes(paving, buildings, day) {
     for (const { cell } of region) pending.delete(cell);
     const lots = region.map(({ cell }) => cell).filter((cell) => entrances.has(cell));
     if (region.length < 2 && !lots.length) continue;
-    const origins = lots.length ? lots : [region.at(-1).cell];
-    for (const origin of origins) {
-      const { previous, visited } = exploreCells(origin, neighbors, () => 1);
-      const points = traceCells(previous, visited.at(-1).cell).map((cell) => streets.get(cell));
-      routes.push({ points, parking: entrances.get(origin) ?? null, shuttle: false });
-      if (routes.length >= 4) return routes;
+    const gates = new Map();
+    for (const { cell } of region) {
+      const { x, y } = streets.get(cell);
+      const gate = roadGate(x, y, streets, owns);
+      if (gate) gates.set(cell, { x: x + .5 + gate.dx / 2, y: y + .5 + gate.dy / 2 });
     }
-    if (region.length >= 6) {
-      const { previous, visited } = exploreCells(region.at(-1).cell, neighbors, () => 1);
-      routes.push({ points: traceCells(previous, visited.at(-1).cell).map((cell) => streets.get(cell)), parking: null, shuttle: true });
+    const terminal = region.findLast(p => gates.has(p.cell))?.cell ?? region.at(-1).cell;
+    const origins = lots.length ? lots.map(cell => ({ cell, parking: entrances.get(cell) })) : [{ cell: terminal }];
+    if (region.length >= 6) origins.push({ cell: terminal, shuttle: true });
+    for (const { cell: origin, parking = null, shuttle = false } of origins) {
+      const { previous, visited } = exploreCells(origin, neighbors, () => 1);
+      const end = visited.findLast(p => gates.has(p.cell) && (parking || p.cell !== origin))?.cell ?? visited.at(-1).cell;
+      const points = traceCells(previous, end).map((cell) => streets.get(cell));
+      routes.push({ points, parking, shuttle, entry: parking ? null : gates.get(origin), exit: gates.get(end) });
       if (routes.length >= 4) return routes;
     }
   }
@@ -242,8 +284,7 @@ export function intercampusShuttlePosition({ first, second }, campus, elapsed) {
   return { ...onPath(path, t), parked, shuttle: true, intercampus: true };
 }
 
-// Cache a closed two-lane circuit for each route. Sample by distance rather
-// than tile index so bends and the longer driveway don't change the speed.
+// Sample by distance so bends and the longer driveway don't change the speed.
 const circuits = new WeakMap();
 function roadPath(route, points) {
   if (circuits.has(route)) return circuits.get(route);
@@ -283,18 +324,29 @@ function roadPath(route, points) {
           y + radius * (outgoing.y * t*t - incoming.y * (1-t)**2));
     }
   }
+  let outbound;
+  function gate(p, v) {
+    add(p.x - v.y * lane, p.y + v.x * lane);
+  }
   if (points.length === 1) add(points[0].x, points[0].y);
   else {
     const back = unit(points[1], points[0]);
-    turn(points[0], back, 8, 16);
+    if (route.entry) gate(points[0], unit(points[0], points[1]));
+    else turn(points[0], back, 8, 16);
     for (const line of [points, [...points].reverse()]) {
       for (let i = 1; i < line.length - 1; i++) {
         bend(line[i], unit(line[i-1], line[i]), unit(line[i], line[i+1]));
       }
-      turn(line.at(-1), unit(line.at(-2), line.at(-1)), 0, line === points ? 16 : 8);
+      const direction = unit(line.at(-2), line.at(-1));
+      if (line === points && route.exit) {
+        gate(line.at(-1), direction);
+        outbound = length;
+        gate(line.at(-1), unit(line.at(-1), line.at(-2)));
+      } else if (line !== points && route.entry) gate(line.at(-1), direction);
+      else turn(line.at(-1), direction, 0, line === points ? 16 : 8);
     }
   }
-  const path = { samples, length };
+  const path = { samples, length, outbound, laneGap: lane * 2 };
   circuits.set(route, path);
   return path;
 }
@@ -313,19 +365,49 @@ function onPath({ samples, length }, t) {
   return { x: a.x + dx * (distance - a.length), y: a.y + dy * (distance - a.length), dx, dy };
 }
 
+const fleet = [
+  { kind: 'sedan', size: .4, roof: .56, rise: .075 },
+  { kind: 'van', size: .48, roof: .84, rise: .133 },
+  { kind: 'compact', size: .32, roof: .68, rise: .083 },
+  { kind: 'pickup', size: .46, roof: .41, rise: .09 },
+  { kind: 'suv', size: .44, roof: .72, rise: .104 },
+  { kind: 'taxi', size: .4, roof: .56, rise: .075 },
+];
+const paint = ['#406f91', '#b54e42', '#efe8da', '#588173', '#775d86', '#8da9bb', '#d07944', '#39434e'];
+function vehicleStyle(trip, id, busRoute) {
+  if (busRoute && trip % 3 === 0)
+    return { shuttle: true, kind: 'bus', color: ['#428582', '#5174a6', '#b35b49'][trip / 3 % 3] };
+  const style = fleet[(trip + id * 2) % fleet.length];
+  return { ...style, shuttle: false, color: style.kind === 'taxi' ? '#efb632' : paint[(trip * 3 + id) % paint.length] };
+}
+
 export function vehiclePositions(routes, elapsed) {
-  return routes.map((route, id) => {
-    const { points, parking, shuttle } = route;
+  return routes.flatMap((route, id) => {
+    const { points, parking, shuttle, entry, exit } = route;
     let path = circuits.get(route);
     if (!path) {
       const centers = points.map(({x,y}) => ({x:x+.5, y:y+.5}));
       if (parking) centers.unshift(plotPoint(parking, .5, -.06));
+      if (entry) centers.unshift(entry);
+      if (exit) centers.push(exit);
       path = roadPath(route, centers);
     }
     const pause = parking ? 1800 : 0;
+    const gap = 1200;
     const travel = path.length * shuttleTileTime;
-    const phase = (elapsed + id * 1350) % (travel + pause);
-    return { id, parked: phase < pause, shuttle, ...onPath(path, Math.max(0, phase - pause) / travel) };
+    const skip = exit ? path.laneGap * shuttleTileTime : 0;
+    const duration = travel + pause + (entry ? gap : 0) + (exit ? gap - skip : 0);
+    const clock = elapsed + id * 1350;
+    let phase = clock % duration;
+    let trip = Math.floor(clock / duration) * (entry && exit ? 2 : 1);
+    if (exit && phase >= pause + path.outbound * shuttleTileTime) {
+      if (phase < pause + path.outbound * shuttleTileTime + gap) return [];
+      phase += skip - gap;
+      trip++;
+    }
+    if (phase >= pause + travel) return [];
+    const vehicle = vehicleStyle(trip, id, shuttle);
+    return { id, parked: phase < pause, ...vehicle, ...onPath(path, Math.max(0, phase - pause) / travel) };
   });
 }
 
@@ -363,16 +445,17 @@ export function studentPositions(walks, count, elapsed) {
   if (!walks.length) return [];
   const visible = [];
   for (let id = 0; id < count; id++) {
-    const { segments, length, initial = 0, startDoor, endDoor } = walks[id % walks.length];
+    const { segments, length, initial = 0, startDoor, endDoor, loop } = walks[id % walks.length];
     if (!length) continue;
-    const travel = length / walkSpeed;
+    const pace = loop ? walkSpeed * (.54 + .05 * (id % 4)) : walkSpeed;
+    const travel = length / pace;
     const stay = 1600 + id % 5 * 300;
     const back = travel + (endDoor ? stay : 0);
-    const cycle = back + travel + (startDoor ? stay : 0);
+    const cycle = loop ? travel : back + travel + (startDoor ? stay : 0);
     const phase = (elapsed + initial + id * .618 * cycle) % cycle;
     const forward = phase < travel;
     if (!forward && (phase < back || phase >= back + travel)) continue;
-    const progress = forward ? phase * walkSpeed : length - (phase - back) * walkSpeed;
+    const progress = forward ? phase * pace : length - (phase - back) * pace;
     const { a, b, size, start } = segments.findLast(s => s.start <= Math.max(0, progress));
     const fraction = (progress - start) / size;
     const dx = b.x - a.x, dy = b.y - a.y;
@@ -382,7 +465,7 @@ export function studentPositions(walks, count, elapsed) {
     const gap = door ? (x - door.x) * (door.dx ?? 0) + (y - door.y) * (door.dy ?? 1) : Infinity;
     if (gap <= .03) continue;
     const opacity = Math.min(1, (gap - .03) / .1);
-    visible.push({ id, x, y, door, opacity,
+    visible.push({ id, x, y, door, opacity, strolling: !!loop,
       direction: Math.sign(dx - dy) * (forward ? 1 : -1), stride: (elapsed / 110 + id) % (Math.PI * 2) });
   }
   return visible;
@@ -1055,31 +1138,31 @@ export function makeCampus(canvas, terrainCanvas = null) {
       [x + w - .06, y + h - .06, 7], [x + w - .06, y + .05, 7]], '#cfbd98', '#958469');
   }
 
-  function drawPaving(paving, driveways) {
+  function drawPaving(paving, driveways, owns) {
     const tiles = new Map(paving.map((cell) => [cellKey(cell), cell]));
-    const roadWidth = .68;
+    for (const { x, y, w, h, color } of walkwayPlan(paving))
+      drawPoly(quad(x, y, w, h), color, color, .35);
     for (const cell of paving) {
       const { x, y, walk, road } = cell;
-      const width = road ? roadWidth : .34;
+      if (!road) continue;
+      const width = .68;
       const inset = (1 - width) / 2;
-      const color = road ? '#566064' : '#ddc8a1';
+      const color = '#566064';
+      const gate = roadGate(x, y, tiles, owns);
       const links = adjacentCells(x, y).map((next) => {
         const other = tiles.get(cellKey(next));
-        return road ? !!other?.road || (next.y === y - 1 && driveways.has(cellKey(cell))) : !!other?.walk;
+        return !!other?.road || (gate && next.x === x + gate.dx && next.y === y + gate.dy) ||
+          (next.y === y - 1 && driveways.has(cellKey(cell)));
       });
       drawPoly(quad(x + inset, y + inset, width, width), color);
       if (links[0]) drawPoly(quad(x + .5, y + inset, .5, width), color);
       if (links[1]) drawPoly(quad(x, y + inset, .5, width), color);
       if (links[2]) drawPoly(quad(x + inset, y + .5, width, .5), color);
       if (links[3]) drawPoly(quad(x + inset, y, width, .5), color);
-      if (road && walk) {
-        const horizontalWalk = adjacentCells(x, y).slice(0, 2).some((next) => tiles.get(cellKey(next))?.walk);
-        const acrossX = horizontalWalk || (!links[0] && !links[1]);
-        for (let stripe = 0; stripe < 4; stripe++) {
-          const offset = .24 + stripe * .15;
-          drawPoly(acrossX ? quad(x + offset, y + .35, .061, .3) : quad(x + .35, y + offset, .3, .061), '#f8ecd9');
-        }
-      } else if (road) {
+      if (walk) {
+        for (const [left, top, w, h] of crossingStripes(x, y, tiles))
+          drawPoly(quad(left, top, w, h), '#fff4db');
+      } else {
         const horizontal = Number(links[0]) + Number(links[1]);
         const vertical = Number(links[2]) + Number(links[3]);
         if (horizontal || vertical) {
@@ -1093,8 +1176,9 @@ export function makeCampus(canvas, terrainCanvas = null) {
       for (const { x: column, y: row } of adjacentCells(x, y)) {
         const next = tiles.get(cellKey({ x: column, y: row }));
         if (!next?.walk || next.road) continue;
-        if (column !== x) drawPoly(quad(x + (column < x ? 0 : .84), y + .33, .16, .34), '#ddc8a1');
-        else drawPoly(quad(x + .33, y + (row < y ? 0 : .84), .34, .16), '#ddc8a1');
+        const margin = (1 - walkwayWidth) / 2;
+        if (column !== x) drawPoly(quad(x + (column < x ? 0 : .84), y + margin, .16, walkwayWidth), '#eadac0');
+        else drawPoly(quad(x + margin, y + (row < y ? 0 : .84), walkwayWidth, .16), '#eadac0');
       }
     }
   }
@@ -1116,7 +1200,7 @@ export function makeCampus(canvas, terrainCanvas = null) {
       (grid.top ?? 0) + extendTerrain(y, GRID.height, grid.height)];
     for (const path of paths) drawPoly(path.map(adapt), '#cebd98', '#b1a17b');
     ground(grid, owns);
-    drawPaving(paving, driveways);
+    drawPaving(paving, driveways, owns);
     for (const [index, location] of trees.entries()) tree(...adapt(location), index);
   }
 
@@ -1153,18 +1237,23 @@ export function makeCampus(canvas, terrainCanvas = null) {
     context.restore();
   }
 
-  function drawVehicle({ x, y, dx, dy, shuttle, intercampus }) {
-    const long = shuttle ? .58 : .42;
+  function drawVehicle({ x, y, dx, dy, shuttle, intercampus, size, color, roof, rise, kind }) {
+    const long = size ?? .58;
     const short = shuttle ? .25 : .22;
     const horizontal = Math.abs(dx) > Math.abs(dy);
     const w = horizontal ? long : short, h = horizontal ? short : long;
-    const height = shuttle ? 6.8 : 4.2;
+    const height = shuttle ? 6.8 : 3.6;
     const body = intercampus ? ['#bf903d', '#886128', '#e8c778'] :
-      shuttle ? ['#487577', '#326163', '#77a6a4'] : ['#bc7271', '#975456', '#e2a5a0'];
+      [color, '#445060', color];
     drawPoly(quad(x - w / 2 - .025, y - h / 2, w + .067, h + .04), '#3435355e');
     block(x - w / 2, y - h / 2, w, h, height, body);
-    if (!shuttle) boxFaces(drawPoly, x - w * .28, y - h * .28, w * .56, h * .56,
-      height, height + 1.7, ['#536674', '#3d5160', '#aabdc4']);
+    if (!shuttle) {
+      const shift = kind === 'pickup' ? .07 : 0;
+      const cw = horizontal ? w * roof : w * .9, ch = horizontal ? h * .9 : h * roof;
+      boxFaces(drawPoly, x + dx * shift - cw / 2, y + dy * shift - ch / 2, cw, ch,
+        height, height + rise * 26, ['#536674', '#3d5160', color]);
+      if (kind === 'taxi') drawPoly(quad(x - .05, y - .05, .1, .1, height + rise * 26), '#fff9e4');
+    }
   }
 
   function drawStreetlight({ x, y, night }) {

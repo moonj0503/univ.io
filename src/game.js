@@ -1,4 +1,4 @@
-import { DIFFICULTIES, TRACKS, AMENITIES, buildingSpec, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_AGE, GRID, LIBRARY_EFFECT, PAVING, RIVALS, WORLD_RIVALS, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, TUITION, UNIVERSITY_COUNT, UPGRADE_LEVELS, VENTURES } from './catalog.js';
+import { ADMISSION_PREFERENCE, DIFFICULTIES, TRACKS, AMENITIES, buildingSpec, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_AGE, GRID, LIBRARY_EFFECT, PAVING, RIVALS, WORLD_RIVALS, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, TUITION, UNIVERSITY_COUNT, UPGRADE_LEVELS, VENTURES } from './catalog.js';
 
 const DAY_MS = 86400000;
 const firstDay = Date.UTC(SETTINGS.startYear, 2, 1);
@@ -567,8 +567,17 @@ export function editPaving(state, points, layer, remove = false, campus = 1) {
   return success;
 }
 
-export function constructionCost(type, state) {
-  return round(FACILITIES[type].cost * SETTINGS.constructionMultiplier * rules(state).build);
+export function constructionTier(state, planned = 0) {
+  const count = (state?.buildings ?? []).reduce((n, b) => n + Number(isBuildingStructure(b.type)), planned);
+  const percent = Math.floor(count / SETTINGS.constructionStep) * SETTINGS.constructionStepPercent;
+  return { count, percent };
+}
+
+export function constructionCost(type, state, precedingSites = 0) {
+  const spec = FACILITIES[type];
+  const base = spec.baseConstructionCost ?? spec.cost * SETTINGS.constructionMultiplier * rules(state).build;
+  const { percent } = constructionTier(state, isBuildingStructure(type) ? precedingSites : 0);
+  return round(base * (100 + percent) / 100);
 }
 
 function fitsGrid(spec, { left = 0, top = 0, width, height }, x, y) {
@@ -1240,6 +1249,15 @@ function exteriorPreference(state) {
   };
 }
 
+// admit() calculates every college's preference before appending the new intake.
+function previousAdmissionPoints(row) {
+  if (!row?.quota) return 0;
+  const { average, fillPercent } = ADMISSION_PREFERENCE;
+  const points = (value, rule) => limit((value - rule.baseline) / rule.step, -rule.cap, rule.cap);
+  const score = Number.isFinite(row.avgScore) ? points(row.avgScore, average) : 0;
+  return round(score + points(100 * row.enrolled / row.quota, fillPercent));
+}
+
 export function studentPreference(state, college = null) {
   const base = 39;
   const quality = (educationScore(state) - 45) * 0.25;
@@ -1250,10 +1268,13 @@ export function studentPreference(state, college = null) {
   const facilities = amenityContributions(state);
   const amenities = sum(facilities.map((item) => item.points));
   const exterior = exteriorPreference(state);
-  const raw = base + quality + housing + support + tuition + amenities + exterior.exterior + exterior.exteriorCombo;
+  const last = state.admissions.at(-1);
+  const admissionFor = item => previousAdmissionPoints(last?.rows.find(row => row.id === item.id));
+  const admission = college ? admissionFor(college) : round(sum(state.colleges.map(admissionFor)) / state.colleges.length);
+  const raw = base + quality + housing + support + tuition + admission + amenities + exterior.exterior + exterior.exteriorCombo;
   const score = round(limit(raw - Math.max(0, raw - 72) * .42, 0, 100));
   return { score, base, quality: round(quality), housing: round(housing), support: round(support),
-    tuition, difficulty: round(score - raw), amenities, facilities, ...exterior };
+    tuition, admission, difficulty: round(score - raw), amenities, facilities, ...exterior };
 }
 
 function admit(state) {

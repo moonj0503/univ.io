@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { facing } from './catalog.js';
 import { landscapePlan } from './landscape.js';
+import { crossingStripes, roadGate, walkwayPlan } from './walkway.js';
 import { buildingGroups, buildingLinks } from './game.js';
 import { site } from './campus-space.js';
 import { architecture, foliage } from './architecture.js';
@@ -124,19 +125,28 @@ export function buildWorld(group, buildings, day, options, season, focus) {
         0.991,
       );
     }
-  const roads = new Set(paving.filter((p) => p.road).map((p) => p.x + ',' + p.y));
+  const tiles = new Map(paving.map(p => [p.x + ',' + p.y, p]));
+  for (const { x, y, w, h, color, height } of walkwayPlan(paving))
+    box(color, x + w / 2, height / 2, y + h / 2, w, height, h);
   for (const p of paving) {
     const x = p.x + 0.5,
       z = p.y + 0.5;
-    if (p.walk || p.road) box(p.road ? 0x56606a : granite, x, 0.009, z, 1, 0.018, 1);
     if (p.road) {
+      const gate = roadGate(p.x, p.y, tiles, owns);
+      box(0x56606a, x, 0.009, z, 1, 0.018, 1);
+      if (p.walk) {
+        for (const [left, top, w, h] of crossingStripes(p.x, p.y, tiles))
+          box(0xfff4db, left + w / 2, .022, top + h / 2, w, .008, h);
+      }
       for (const [dx, dz] of [
         [1, 0],
         [-1, 0],
         [0, 1],
         [0, -1],
       ]) {
-        if (roads.has(p.x + dx + ',' + (p.y + dz)))
+        const neighbor = tiles.get((p.x + dx) + ',' + (p.y + dz));
+        if (p.walk && (neighbor?.road || neighbor?.walk)) continue;
+        if (neighbor?.road || (gate?.dx === dx && gate.dy === dz))
           box(0xffe8ac, x + 0.25 * dx, 0.02, z + 0.25 * dz, dx ? 0.27 : 0.02, 0.005, dz ? 0.27 : 0.02);
         else
           box(

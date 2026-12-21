@@ -759,6 +759,48 @@ test('every venture waits for its own finished facility and resumes a stored bud
   }
 });
 
+test('대학병원 신축 기본가는 모든 난이도에서 100억이며 부족하면 착공하지 않는다', () => {
+  for (const difficulty of ['easy', 'hard', 'impossible']) {
+    const state = game.createGame(['engineering', 'science', 'medicine'], 9876, undefined, difficulty);
+    assert.equal(game.constructionCost('hospital', state), 10000);
+    state.cash = 9999;
+    const before = structuredClone(state);
+    assert.match(game.startBuilding(state, 'hospital', 0, 0).message, /공사비/);
+    assert.deepEqual(state, before);
+    state.cash = 10000;
+    assert.ok(game.startBuilding(state, 'hospital', 0, 0).ok);
+    assert.equal(state.cash, 0);
+  }
+});
+
+test('양 캠퍼스 건물 10동마다 신축비가 오르고 일괄 착공과 철거에도 동수를 반영한다', () => {
+  const state = game.createGame(colleges, 9876, { x: 10, y: 6 });
+  game.mainBuilding(state).level = 4;
+  state.cash = 100000;
+  const sites = Array.from({ length: 12 }, (_, i) => ({ x: i % 6 * 2, y: Math.floor(i / 6) * 2 }));
+  assert.ok(game.startBatchConstruction(state, 'administration', sites.slice(0, 8), 2).ok);
+  assert.ok(game.startBuilding(state, 'forest', 0, 5).ok);
+  assert.ok(game.startBuilding(state, 'shuttleStop', 3, 5).ok);
+  assert.deepEqual(game.constructionTier(state), { count: 9, percent: 0 });
+  assert.equal(game.constructionCost('forest', state, 3), 600);
+  const quote = game.assessBatchConstruction(state, 'administration', sites);
+  assert.equal(quote.cost, 1450 + 10 * 1595 + 1740);
+  state.cash = quote.cost - 1;
+  const before = structuredClone(state);
+  assert.equal(game.startBatchConstruction(state, 'administration', sites).ok, false);
+  assert.deepEqual(state, before);
+  state.cash = quote.cost;
+  const result = game.startBatchConstruction(state, 'administration', sites);
+  assert.equal(result.cost, quote.cost);
+  assert.equal(state.cash, 0);
+  assert.equal(state.current.capital - before.current.capital, quote.cost);
+  assert.equal(game.constructionCost('hospital', state), 12000);
+  assert.equal(game.constructionCost('forest', state), 720);
+  assert.equal(game.constructionCost('shuttleStop', state), 180);
+  for (const b of result.buildings.slice(-2)) game.demolishBuilding(state, b.id);
+  assert.equal(game.constructionCost('hospital', game.readSave(JSON.stringify(state))), 11000);
+});
+
 test('new hospitals occupy 3×3 and additional wings must share an edge on the same campus', () => {
   const state = newGame();
   const before = structuredClone(state);
@@ -768,6 +810,7 @@ test('new hospitals occupy 3×3 and additional wings must share an edge on the s
   build(state, 'hall', 0, 4);
   toOpening(state);
   assert.equal(game.openCollege(state, 'medicine').ok, true);
+  state.cash = 20000;
   const first = build(state, 'hospital', 0, 0);
   assert.equal(game.buildingAt(state, 2, 2), first);
   assert.equal(game.buildingAt(state, 2, 3), undefined);
@@ -786,6 +829,7 @@ test('new hospitals occupy 3×3 and additional wings must share an edge on the s
 test('each campus starts an independent hospital and connects only its own wings', () => {
   for (const firstCampus of [1, 2]) {
     const state = game.createGame(['engineering', 'science', 'medicine'], 9876);
+    state.cash = 30000;
     game.mainBuilding(state).level = 4;
     const other = 3 - firstCampus;
     const first = game.startBuilding(state, 'hospital', 0, 0, firstCampus).building;
@@ -806,6 +850,7 @@ test('each campus starts an independent hospital and connects only its own wings
 
 test('a saved 3×2 hospital keeps its footprint and can connect to new 3×3 wings', () => {
   const state = game.createGame(['engineering', 'science', 'medicine'], 9876);
+  state.cash = 30000;
   const first = build(state, 'hospital', 2, 3);
   delete first.footprintHeight;
   const restored = game.readSave(JSON.stringify(state));
@@ -824,6 +869,7 @@ test('a saved 3×2 hospital keeps its footprint and can connect to new 3×3 wing
 
 test('a completed hospital earns and spends once per monthly settlement after reload', () => {
   const state = game.createGame(['engineering', 'science', 'medicine'], 9876);
+  state.cash = 15000;
   const hospital = build(state, 'hospital', 0, 0);
   assert.equal(game.ventureProjection(state, 'hospital').status, 'building');
   game.advanceDays(state, hospital.completeDay - 1);
@@ -865,6 +911,7 @@ test('a completed hospital earns and spends once per monthly settlement after re
 
 test('a hospital upgrade scales revenue and the actual cost range only after completion', () => {
   let state = game.createGame(['engineering', 'science', 'medicine'], 9876);
+  state.cash = 15000;
   for (const college of state.colleges) college.quota = 0;
   let hospital = build(state, 'hospital', 0, 0);
   game.advanceDays(state, hospital.completeDay);
@@ -1023,6 +1070,39 @@ test('very large student support can run through admissions', () => {
   assert.ok(science.applicants > baseline.applicants);
   assert.ok(science.applicants <= Math.ceil(baseline.applicants * 1.3) + 1);
   assert.ok(science.enrolled <= science.quota);
+});
+
+test('전년도 합격 평균과 충원율은 단과대별로 적용하고 모집 이력이 없으면 보정하지 않는다', () => {
+  const state = newGame();
+  const impact = () => state.colleges.map(c => game.studentPreference(state, c).admission);
+  assert.deepEqual(impact(), [0, 0, 0]);
+  toOpening(state);
+  const [first, second, third] = state.admissions[0].rows;
+  Object.assign(first, { quota: 100, enrolled: 100, avgScore: 100 });
+  Object.assign(second, { quota: 100, enrolled: 10, avgScore: 40 });
+  Object.assign(third, { quota: 100, enrolled: 80, avgScore: 85 });
+  assert.deepEqual(impact(), [8, -8, 3]);
+  assert.equal(game.studentPreference(state).admission, 1);
+  first.quota = 0;
+  Object.assign(second, { avgScore: null, enrolled: 0 });
+  state.admissions[0].rows.pop();
+  assert.deepEqual(impact(), [0, -3, 0]);
+});
+
+test('저장 복귀 후 직전 모집 결과만 다음 등록 확률에 영향을 준다', () => {
+  const high = toOpening(newGame());
+  const low = structuredClone(high);
+  for (const [s, avgScore] of [[high, 90], [low, 60]]) {
+    Object.assign(s.admissions[0].rows[0], { quota: 50, enrolled: 35, avgScore });
+  }
+  const restored = game.readSave(JSON.stringify(high));
+  assert.equal(game.studentPreference(restored, restored.colleges[0]).admission, 3);
+  for (const s of [restored, low]) game.advanceDays(s, 365);
+  const result = s => s.admissions[1].rows[0];
+  assert.ok(result(restored).registrationChance > result(low).registrationChance);
+  const before = game.studentPreference(restored);
+  restored.admissions[0].rows[0].avgScore = 0;
+  assert.deepEqual(game.studentPreference(restored), before);
 });
 
 test('tuition changes student preference and next admission registration chances', () => {
@@ -1381,6 +1461,7 @@ test('batch construction never partially spends on overlaps, invalid land or ins
 
 test('batch hospital wings can attach to earlier sites on the second campus', () => {
   const state = game.createGame(['engineering', 'science', 'medicine'], 9876);
+  state.cash = 30000;
   game.mainBuilding(state).level = 4;
   const sites = [{ x: 0, y: 0 }, { x: 3, y: 1 }, { x: 6, y: 0 }];
   const before = structuredClone(state);

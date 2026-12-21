@@ -48,6 +48,8 @@ export const SETTINGS = {
   startYear: 2027,
   cash: 9500,
   constructionMultiplier: 5,
+  constructionStep: 10,
+  constructionStepPercent: 10,
   loanLimit: 1000,
   annualInterest: 0.06,
   baseQuota: 60,
@@ -71,6 +73,10 @@ export const SETTINGS = {
 
 // Monthly tuition amounts are in units of ten thousand won per student.
 export const TUITION = { defaultAmount: 57, preferencePointsPerUnit: .5 };
+export const ADMISSION_PREFERENCE = {
+  average: { baseline: 75, step: 5, cap: 5 },
+  fillPercent: { baseline: 70, step: 10, cap: 3 },
+};
 
 export const FACILITY_AGE = { graceDays: 8 * 365, wearPerYear: 4, minimum: 55 };
 export const SATISFACTION = {
@@ -130,7 +136,7 @@ export const FACILITIES = {
   alumniCenter: { group: 'venture', name: '동문회관', cost: 160, duration: 90, upkeep: 2, width: 2, height: 2, effect: '동문·발전기금 운영 가능', color: '#82614d' },
   extensionCenter: { group: 'venture', name: '평생교육관', cost: 200, duration: 100, upkeep: 3, width: 2, height: 2, effect: '평생교육 사업 운영 가능', color: '#8e8054' },
   partnershipCenter: { group: 'venture', name: '산학관', cost: 240, duration: 120, upkeep: 4, width: 2, height: 2, effect: '산학협력 사업 운영 가능', color: '#677c7c' },
-  hospital: { group: 'venture', name: '대학병원', cost: 500, duration: 180, upkeep: 0, width: 3, height: 3,
+  hospital: { group: 'venture', name: '대학병원', cost: 500, baseConstructionCost: 10000, duration: 180, upkeep: 0, width: 3, height: 3,
     requiresCollege: 'medicine', upgradable: true, effect: '준공 후 매월 진료 수입', color: '#839b96' },
   parking: { group: 'transport', name: '주차장', cost: 60, duration: 45, upkeep: 1, width: 2, height: 2, spaces: 6, effect: '주차 6면 · 차도 연결 시 차량 진입', color: '#6e777d' },
   shuttleStop: { group: 'transport', name: '셔틀 정류장', cost: 30, duration: 30, upkeep: 1, width: 1, height: 1, effect: '차도 연결 시 캠퍼스 간 셔틀 운행', color: '#a58d62' },

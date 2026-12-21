@@ -1,6 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { landscapePlan } from '../src/landscape.js';
+import { crossingStripes, walkwayPlan } from '../src/walkway.js';
+
+test('보행로는 연결부에 경계석을 두지 않고 모퉁이와 넓은 길을 구분한다', () => {
+  const paths = [[-1, 0], [0, 0], [0, 1]].map(([x, y]) => ({ x, y, walk: true }));
+  const covered = (pieces, x, y) => pieces.some(p => p.height === .023 &&
+    x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h);
+  const corner = walkwayPlan(paths);
+  for (const d of [-.001, .001]) {
+    assert.ok(covered(corner, d, .5));
+    assert.ok(covered(corner, .5, 1 + d));
+  }
+  assert.ok(!covered(corner, .05, .95));
+  const wide = walkwayPlan([...paths, { x: -1, y: 1, walk: true }]);
+  assert.ok(covered(wide, .05, .95));
+  assert.deepEqual(walkwayPlan(paths), corner);
+});
+
+test('차도와 겹친 보행로는 석재 대신 보행 방향에 맞는 횡단보도를 표시한다', () => {
+  assert.deepEqual(walkwayPlan([{ x: 0, y: 0, road: true, walk: true }]), []);
+  const stripes = crossingStripes(0, 0, new Map([['0,1', { road: true }]]));
+  assert.equal(stripes.length, 5);
+  assert.deepEqual(crossingStripes(0, 0, new Map([['1,0', { road: true }]])), stripes.map(([x, y, w, h]) => [y, x, h, w]));
+  const crossing = { road: true, walk: true };
+  const tiles = new Map([['0,0', crossing], ['1,0', crossing]]);
+  const [x, y, w, h] = crossingStripes(0, 0, tiles)[0];
+  assert.ok(w > h);
+  assert.equal(x + w, 1);
+  assert.deepEqual(crossingStripes(1, 0, tiles)[0], [1, y, w, h]);
+});
 import * as campus from '../src/campus.js';
 const { makeCampus, zoomPan } = campus;
 import { EXTERIORS } from '../src/catalog.js';

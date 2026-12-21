@@ -33,28 +33,36 @@ function actors(scene) {
     }
     for (const p of walkers) {
       const { x, y: z, id, opacity } = p,
-        s = 0.85 * opacity;
+        s = 0.85 * opacity, ground = p.strolling ? .06 : .025;
       const step = Math.sin(p.stride) * 0.028 * s;
       for (const j of [-1, 1])
-        block(x + j * 0.018 * s, 0.04 * s + 0.025, z + j * step, 0.027 * s, 0.08 * s, 0.03 * s, 0x29313c);
+        block(x + j * 0.018 * s, 0.04 * s + ground, z + j * step, 0.027 * s, 0.08 * s, 0.03 * s, 0x29313c);
       block(
         x,
-        0.12 * s + 0.025,
+        0.12 * s + ground,
         z,
         0.083 * s,
         0.087 * s,
         0.059 * s,
         [0x345b85, 0xc25638, 0xffcc63, 0x4e7872][id % 4],
       );
-      block(x, 0.19 * s + 0.025, z, 0.056 * s, 0.056 * s, 0.055 * s, 0xe3a979);
-      block(x, 0.216 * s + 0.025, z, 0.062 * s, 0.024 * s, 0.06 * s, 0x392f29);
+      block(x, 0.19 * s + ground, z, 0.056 * s, 0.056 * s, 0.055 * s, 0xe3a979);
+      block(x, 0.216 * s + ground, z, 0.062 * s, 0.024 * s, 0.06 * s, 0x392f29);
     }
     for (const p of vehicles) {
-      const a = Math.atan2(p.dx, p.dy),
-        d = p.shuttle ? 0.54 : 0.39;
-      block(p.x, 0.105, p.y, 0.22, 0.135, d, p.shuttle ? 0xe5ac46 : 0x477f93, a);
-      block(p.x, 0.2, p.y, 0.197, 0.08, d * 0.72, 0x293c48, a);
-      block(p.x, 0.25, p.y, 0.21, 0.025, d * 0.78, 0xd7d6cb, a);
+      const a = Math.atan2(p.dx, p.dy), d = p.size ?? .54;
+      const paint = p.color ?? '#e5ac46', rise = p.rise ?? .13;
+      const cabin = d * (p.roof ?? .91);
+      const offset = p.kind === 'pickup' ? .07 : p.shuttle ? 0 : -.02;
+      const x = p.x + p.dx * offset, z = p.y + p.dy * offset;
+      block(p.x, .106, p.y, .22, .112, d, paint, a);
+      block(x, .162 + rise / 2, z, .198, rise, cabin, 0x293c48, a);
+      block(x, .172 + rise, z, .206, .02, cabin, p.shuttle ? 0xfff6de : paint, a);
+      if (p.kind === 'taxi') block(x, .202 + rise, z, .1, .04, .052, 0xfff9cf, a);
+      if (p.kind === 'pickup') block(p.x - p.dx * .133, .165, p.y - p.dy * .133, .174, .01, .153, 0x42494c, a);
+      if (p.kind === 'van') block(x - p.dx * .088, .222, z - p.dy * .088, .204, .13, .22, paint, a);
+      if (p.shuttle) for (const j of [-1, 0, 1])
+        block(x + p.dx * j * .13, .222, z + p.dy * j * .13, .201, .13, .016, paint, a);
       for (const j of [-1, 1]) {
         const along = j * d * 0.5;
         block(p.x + p.dx * along, 0.108, p.y + p.dy * along, 0.165, 0.043, 0.012, j > 0 ? 0xfff7c0 : 0xc63423, a);

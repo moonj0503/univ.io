@@ -1,8 +1,8 @@
-import { buildingSpec, DIFFICULTIES, TRACKS, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_GROUPS, LIBRARY_EFFECT, PAVING, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, UNIVERSITY_COUNT, VENTURES } from './catalog.js';
+import { ADMISSION_PREFERENCE, buildingSpec, DIFFICULTIES, TRACKS, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_GROUPS, LIBRARY_EFFECT, PAVING, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, UNIVERSITY_COUNT, VENTURES } from './catalog.js';
 import * as game from './game.js';
 import { createSound } from './sound.js';
 import { createMusic } from './music.js';
-import { campusNightLevel, campusSunsetLevel, campusWalks, intercampusShuttlePosition, makeCampus, shuttleLeg, studentDistribution, studentPositions, vehiclePositions, vehicleRoutes, zoomPan } from './campus.js';
+import { campusNightLevel, campusSunsetLevel, campusWalks, intercampusShuttlePosition, landscapeWalks, makeCampus, shuttleLeg, studentDistribution, studentPositions, vehiclePositions, vehicleRoutes, zoomPan } from './campus.js';
 
 const $ = (selector) => document.querySelector(selector);
 const canvas = $('#campus-map');
@@ -364,7 +364,11 @@ function overviewPanel() {
 function facilityMenu() {
   const types = Object.keys(FACILITIES).filter((type) =>
     type !== 'main' && (!FACILITIES[type].college || state.colleges.some((college) => college.id === type)));
+  const { count, percent } = game.constructionTier(state);
   return panelHead('건설할 시설', '시설을 고른 뒤 지도에서 위치를 선택하세요.') +
+    line('두 캠퍼스 합계 ' + count + '동', '공사비 +' + percent + '%') +
+    '<p class="notice">본관과 공사 중인 건물을 포함해 ' + SETTINGS.constructionStep + '동마다 모든 신축 공사비가 기본가의 ' +
+      SETTINGS.constructionStepPercent + '%씩 오릅니다. 조경·교통 시설은 동수에서 제외합니다.</p>' +
     Object.entries(FACILITY_GROUPS).map(([group, name]) => `
       <section class="facility-group" data-group="${group}">
         <h3><span class="group-dot" aria-hidden="true"></span>${name}</h3>
@@ -435,7 +439,7 @@ function placementPanel() {
   }
   const sites = placement.sites;
   const quote = sites?.length ? game.assessBatchConstruction(state, placement.type, sites, activeCampus) : null;
-  const total = sites ? game.constructionCost(placement.type, state) * sites.length : 0;
+  const total = quote?.cost ?? sites?.reduce((sum, _, i) => sum + game.constructionCost(placement.type, state, i), 0);
   const actions =
     (quote && !quote.ok ? '<p class="notice">' + quote.message + '</p>' : '') +
     (sites?.length ? line('최근 배치', tileName(sites.at(-1)) + ' ' + btn('되돌리기', 'undo-site')) : '') +
@@ -449,7 +453,7 @@ function placementPanel() {
     rotate +
     (sites ? line('선택 ' + sites.length + '개 · 총 공사비', money(total)) +
       line('보유 현금', money(state.cash)) + actions : '') +
-    line(sites ? '개당 공사비' : '공사비', money(game.constructionCost(placement.type, state))) + line('공사 기간', spec.duration + '일') +
+    line(sites ? '다음 배치 공사비' : '공사비', money(game.constructionCost(placement.type, state, sites?.length))) + line('공사 기간', spec.duration + '일') +
     (placement.type === 'hospital' ? line(sites ? '개당 월 운영비' : '월 운영비 범위', operatingCostRange(game.hospitalFinances(state, 1))) :
       line(sites ? '개당 월 유지비' : '월 유지비', money(game.upkeep(state, spec.upkeep)))) +
     line(sites ? '개당 완공 효과' : '완공 후', facilityEffect({ type: placement.type })) +
@@ -634,9 +638,12 @@ function routesForCampus(campus) {
   if (cached?.key === key) return cached;
   const shuttleLegs = new Map(buildings.filter((building) => game.shuttleStopStatus(state, building) === 'ready')
     .map((stop) => [stop.id, shuttleLeg(paving, stop)]));
-  const entry = { key, shuttleLegs, walks: campusWalks(game.campusGrid(state, [], campus),
-    (x, y) => game.ownsCampusCell(state, x, y, campus), buildings, state.day, paving, !!map?.controls),
-    traffic: vehicleRoutes(paving, buildings, state.day) };
+  const owns = (x, y) => game.ownsCampusCell(state, x, y, campus);
+  const walks = campusWalks(game.campusGrid(state, [], campus), owns, buildings, state.day, paving, !!map?.controls);
+  const strolls = landscapeWalks(buildings, state.day);
+  // Alternate trips to class with leisure walks even on a lightly populated map.
+  strolls.forEach((route, i) => walks.splice(2 * i + 1, 0, route));
+  const entry = { key, shuttleLegs, walks, traffic: vehicleRoutes(paving, buildings, state.day, owns) };
   walkCache.set(campus, entry);
   return entry;
 }
@@ -928,10 +935,13 @@ function admissionsPage() {
   const last = state.admissions.at(-1);
   const preference = game.studentPreference(state);
   const outlook = game.admissionOutlook(state, true);
-  const preferences = state.colleges.map((college) =>
-    row([COLLEGES[college.id].name, number(points(game.studentPreference(state, college).score)),
-      number(perStudent(college.support) + btn('편집', 'support-budget', college.id))]));
   const modifier = (value) => (value > 0 ? '+' : '') + points(value);
+  const { average, fillPercent } = ADMISSION_PREFERENCE;
+  const preferences = state.colleges.map((college) => {
+    const current = game.studentPreference(state, college);
+    return row([COLLEGES[college.id].name, number(points(current.score)), number(modifier(current.admission)),
+      number(perStudent(college.support) + btn('편집', 'support-budget', college.id))]);
+  });
   return title('입시', '모집 정원은 단과대 탭에서 바꿀 수 있습니다.', btn('정원 편집', 'go-colleges')) +
     cards([['다음 모집 계획', people(outlook.planned)], ['다음 모집 수용 여력', people(outlook.available)],
       ['학생 행정 수용 인원', people(outlook.administration)]]) +
@@ -941,13 +951,17 @@ function admissionsPage() {
     line('기본 점수', points(preference.base)) + line('교육 여건', modifier(preference.quality)) +
     line('기숙사', modifier(preference.housing)) + line('학생 지원비', modifier(preference.support)) +
     line('등록금', modifier(preference.tuition)) +
+    line('전년도 입시 결과', modifier(preference.admission)) +
     preference.facilities.map(({ type, points: value }) => line(FACILITIES[type].name, modifier(value))).join('') +
     line('건물 외관', modifier(preference.exterior)) +
     preference.exteriorCombos.map(({ style, count, points: value }) =>
       line(EXTERIORS[style].name + ' 콤보 · ' + count + '동', modifier(value))).join('') +
     (preference.difficulty < 0 ? line('상위 점수 보정', modifier(preference.difficulty)) : '') +
     '<div class="panel-actions">' + btn('편의시설 건설', 'build', '', 'primary') + '</div></div>' +
-    '<div>' + table(['단과대', '#현재 선호도 / 100', '#1인당 월 지원비'], preferences) + '</div></div>' +
+    '<div>' + table(['단과대', '#현재 선호도', '#전년도 입시', '#1인당 월 지원비'], preferences) +
+    '<p class="notice">최근 모집 결과를 다음 모집에 반영합니다. 합격 평균 ' + average.baseline + '점에서 ' + average.step +
+    '점 차이마다 선호도 ±1점(최대 ±' + average.cap + '점), 충원율 ' + fillPercent.baseline + '%에서 ' + fillPercent.step +
+    '%p 차이마다 ±1점(최대 ±' + fillPercent.cap + '점)입니다. 모집하지 않은 단과대는 0점입니다.</p></div></div>' +
     (!last ? empty('첫 모집을 준비하고 있어요', '개교하는 해 3월 1일에 첫 입시 결과를 확인할 수 있습니다.') :
       '<div class="panel-heading"><h2>' + last.year + '년차 입시 결과</h2></div>' +
       table(['단과대', '#모집 정원', '#지원자', '#등록 인원', '#충원율', '#등록 확률', '#합격 평균', '#합격 최저'], last.rows.map((entry) =>
