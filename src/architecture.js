@@ -310,7 +310,7 @@ let winter = false;
 export function setSeason(season) {
   winter = season === 3;
   terraceRoof.color.set(winter ? 0xe5edf3 : 0xd4d2c9);
-  glassRoof.color.set(winter ? 0xe5edf3 : 0x648593);
+  glassRoof.color.set(winter ? 0xe5edf3 : 0x91aab6);
   const colors = [
     [0xffcacc, 0xd6f281, 0x9dda69, 0xfba5a9, 0xe4ef94],
     [0x799852, 0xcad66e, 0x97b341, 0x639350, 0xbed675],
@@ -327,6 +327,7 @@ export function setSeason(season) {
 export function illuminate(night) {
   for (const mat of farWalls.values()) mat.emissive.set(0xf29f56).multiplyScalar(night * 0.18);
   panes[0].emissive.set(0xffb955).multiplyScalar(night * 0.86);
+  facadePanes[0].emissive.set(0xffc881).multiplyScalar(night * 0.42);
   lights.emissive.set(0xffcc75).multiplyScalar(night * 2);
 }
 function compile(key, build) {
@@ -397,31 +398,48 @@ function terraces(floors, detail) {
   for (const j of [-1, 1]) box(slab, j * 5.6, 2.2, 10, 1.5, 4.4, 3.4);
 }
 
+// Keep the curtain wall independent of the darker windows used in masonry buildings.
+const facadeMap = texture((g, n) => {
+  const sky = g.createLinearGradient(0, 0, 0, n);
+  sky.addColorStop(0, '#b5d7e6');
+  sky.addColorStop(1, '#90b4c7');
+  g.fillStyle = sky;
+  g.fillRect(0, 0, n, n);
+}, 128);
+const facadePanes = [0xffffff, 0xcadce6].map(color =>
+  new T.MeshStandardMaterial({ map: facadeMap, color, roughness: 0.48 }));
+
+const silver = 0xd7e4e7, frame = 0x526d7b;
 function glassWings(floors, detail) {
   const h = floors * 4.5 + 0.45;
-  const silver = 0xc9dce1;
-  box(panes[1], 0, h / 2, 0, 24, h, 15);
+  // A narrow central bay joins the wings without overlapping their exposed side faces.
+  box(facadePanes[1], 0, h / 2, 0, 8, h, 14.6);
   for (const j of [-1, 1]) {
-    const x = j * 12;
-    place(new T.CylinderGeometry(7.5, 7.5, h, 32), panes[0], x, h / 2, 0);
-    for (let f = 1; f <= floors; f++) {
-      const y = f * 4.5 + 0.45;
-      place(new T.CylinderGeometry(7.72, 7.72, 0.32, 32), silver, x, y, 0);
-      if (j === 1) box(silver, 0, y, 0, 24, 0.32, 15.44);
+    box(facadePanes[0], j * 11.5, h / 2, 0, 15, h, 15.6);
+    for (let k = 0; k <= 6; k++) {
+      const x = j * (4 + k * 2.5);
+      const edge = k === 0 || k === 6;
+      if (!detail && k % 2) continue;
+      if (edge) {
+        for (const z of [-7.8, 7.8]) box(silver, x, h / 2, z, 0.32, h, 0.46);
+      } else {
+        box(frame, x, h / 2, 0, 0.13, h, 15.91);
+        box(frame, j * 19, h / 2, (k - 3) * 2.6, 0.24, h, 0.13);
+      }
     }
-    place(new T.CylinderGeometry(7.24, 7.24, 0.1, 32), glassRoof, x, h + 0.2, 0);
-    const n = detail ? 12 : 6;
-    for (let k = 0; k <= n; k++) {
-      const a = k * pi / n;
-      side(x + j * 7.55 * Math.sin(a), 7.55 * Math.cos(a), j * a,
-        () => box(silver, 0, h / 2, 0, 0.19, h, 0.58));
-    }
-    for (let k = -5; k <= 5; k++) box(metal, k * 2, h / 2, j * 7.56, 0.14, h, 0.2);
+    box(silver, j * 4, h / 2, 8.3, 0.42, h, 1.45);
+    box(frame, j * 2, h / 2, -7.35, 0.15, h, 0.16);
   }
-  box(glassRoof, 0, h + 0.2, 0, 24, 0.1, 14.48);
-  box(panes[0], 0, h / 2, 8, 8, h, 1.5);
-  for (const x of [-4, 4]) box(silver, x, h / 2, 8.5, 0.45, h, 1.8);
-  box(0x699fb2, 0, 4.65, 10, 10.6, 0.25, 3.8);
+  for (let f = 1; f <= floors; f++) {
+    const y = f * 4.5 + 0.45;
+    box(silver, 0, y, 0, 38.48, f === floors ? 0.53 : 0.25, 16.06);
+    if (detail && f < floors) box(frame, 0, y - 0.29, 0, 38.08, 0.32, 15.7);
+  }
+  box(glassRoof, 0, h + 0.28, 0, 37.45, 0.12, 15.02);
+  box(facadePanes[1], 0, h / 2, 8, 7.9, h, 1.5);
+  for (const x of [-2, 0, 2]) box(silver, x, (h + 4.5) / 2, 8.8, 0.13, h - 4.5, 0.18);
+  box(silver, 0, h + 0.16, 8.25, 8.48, 0.4, 1.65);
+  box(frame, 0, 4.65, 10, 10.6, 0.25, 3.8);
 }
 
 function historicWings(style, floors, detail, distant) {
@@ -494,7 +512,7 @@ function academic(style, floors, detail, distant) {
   if (style === 'stone') return;
   const z = style === 'glass' ? 8.95 : 8.53;
   for (const j of [-1, 1]) {
-    box(panes[0], j * 1.22, 2.16, z, 2.23, 3.65, 0.23);
+    box(style === 'glass' ? facadePanes[1] : panes[0], j * 1.22, 2.16, z, 2.23, 3.65, 0.23);
     box(gold, j * 0.24, 2, z + 0.17, 0.09, 0.9, 0.13);
   }
   box(metal, 0, 2.15, z - 0.14, 5.42, 4.1, 0.24);
@@ -517,6 +535,64 @@ export function foliage(variant) {
   return compile('tree' + variant, () => {
     seed += variant * 571;
     tree(0, 0, 1);
+  });
+}
+
+// Build each half in the same architectural units and materials as its owner.
+export function joinedFacade(style, floors, right, lateral, detail) {
+  return compile(['join', style, floors, right, lateral, detail].join('/'), () => {
+    const h = floors * 4.5 + .45;
+    const w = lateral ? (style === 'concrete' ? 6 : 2) : 5;
+    const d = lateral ? 16 : 38;
+    side(0, 0, right ? 0 : pi / 2, () => {
+      const layer = (material, y, height, extra = 0) =>
+        box(material, 0, y, 0, w, height, d + extra);
+      layer(base, .38, .76, .39);
+      if (style === 'glass') {
+        layer(facadePanes[0], h / 2, h, lateral ? -.41 : -.01);
+        if (!lateral) box(frame, 0, h / 2, 0, .13, h, d + .24);
+        for (let f = 1; f <= floors; f++) {
+          const y = f * 4.5 + .45;
+          layer(silver, y, f === floors ? .53 : .25, lateral ? .05 : .47);
+          if (detail && f < floors) layer(frame, y - .29, .32, lateral ? -.31 : .07);
+        }
+        layer(glassRoof, h + .28, .12, lateral ? -.99 : -.56);
+      } else if (style === 'concrete') {
+        for (let f = 0; f < floors; f++) {
+          const y = f * 4.5 + .45;
+          layer(panes[1], y + 2.2, 4.4, -.41);
+          layer(metal, y + 2.99, .16, 1.49);
+          layer(0xd4d2c9, y + 3.78, 1.45, 1.79);
+          if (detail) for (const x of [-1.05, 1.05])
+            box(metal, x, y + 1.5, 0, .11, 3, d - .18);
+        }
+        layer(terraceRoof, h + .05, .1, 1.79);
+      } else {
+        layer(style === 'brick' ? brick : stone, h / 2, h, -.01);
+        layer(shadow, h - .335, .14, .15);
+        layer(trim, h - .2, .18, .37);
+        layer(roof, h, .15);
+        if (!lateral) {
+          fine = detail;
+          for (const j of [-1, 1]) side(0, j * d / 2, j > 0 ? 0 : pi, () => {
+            for (let f = 0; f < floors; f++) windowBay(0, 2.65 + f * 4.5, style === 'brick' ? 1 : 1.2);
+          });
+        }
+      }
+    });
+  });
+}
+
+// One shared window bay fits between the two end walls.
+export function joinedBay(right, floors, style, detail) {
+  return compile(['joined-bay', right, floors, style, detail].join('/'), () => {
+    fine = detail;
+    side(0, 0, right ? 0 : pi / 2, () => {
+      for (const j of [-1, 1]) side(0, j * 8, j > 0 ? 0 : pi, () => {
+        for (let f = 0; f < floors; f++) windowBay(0, 2.65 + f * 4.5, style === 'brick' ? 1 : 1.2);
+      });
+      if (style === 'brick') side(0, 0, pi / 2, () => gable(16.5, 2.5, floors * 4.5 + .45, 4.3));
+    });
   });
 }
 
@@ -558,12 +634,13 @@ function landmarks(type, style, floors) {
   const stonework = style === 'stone';
   const roofY = floors * 4.5 + 0.45;
   const y = roofY + (style === 'brick' ? 4.15 : stonework ? 3 : 0);
-  const surface = stonework ? stone : style === 'brick' ? brick : style === 'glass' ? panes[1] : 0xd3cfc4;
+  const windows = style === 'glass' ? facadePanes : panes;
+  const surface = stonework ? stone : style === 'brick' ? brick : style === 'glass' ? windows[1] : 0xd3cfc4;
   const post = (x, z, h, mat = trim) => box(mat, x, h / 2, z, 0.64, h, 0.64);
   function pavilion(x, w, h, cap = metal) {
     box(surface, x, roofY + h / 2, 0, w, h, 9);
     box(cap, x, roofY + h, 0, w + 0.7, 0.44, 9.6);
-    box(panes[0], x, roofY + h - 1.47, 4.56, w - 0.8, 2, 0.2);
+    box(windows[0], x, roofY + h - 1.47, 4.56, w - 0.8, 2, 0.2);
   }
   function portico(n, w, h) {
     for (let i = 0; i < n; i++) post((i / (n - 1) - 0.5) * w, 10.42, h);
@@ -590,7 +667,7 @@ function landmarks(type, style, floors) {
     case 'hall':
       for (const j of [-1, 1]) {
         box(surface, j * 13, roofY * 0.42, 8.85, 10, roofY * 0.84, 2.15);
-        for (let i = 0; i < floors; i++) box(panes[i % 2], j * 13, 2.25 + i * 3.65, 10, 8.9, 1.98, 0.19);
+        for (let i = 0; i < floors; i++) box(windows[i % 2], j * 13, 2.25 + i * 3.65, 10, 8.9, 1.98, 0.19);
         box(trim, j * 13, roofY * 0.84, 9, 10.8, 0.46, 2.6);
       }
       break;
@@ -624,7 +701,15 @@ function landmarks(type, style, floors) {
       break;
     case 'welfare':
       for (const j of [-1, 1]) {
-        place(new T.CylinderGeometry(3.1, 3.1, roofY, 24), panes[0], j * 14, roofY / 2, 8.6);
+        if (style === 'glass') {
+          const x = j * 13.25;
+          box(windows[1], x, roofY / 2, 8.6, 5.5, roofY, 3.8);
+          box(trim, x, roofY, 8.6, 6, 0.5, 4.2);
+          for (const dx of [-1, 1]) box(trim, x + dx, roofY / 2, 10.54, 0.12, roofY, 0.16);
+          for (let f = 1; f < floors; f++) box(metal, x, f * 4.5 + 0.45, 8.6, 5.6, 0.17, 3.91);
+          continue;
+        }
+        place(new T.CylinderGeometry(3.1, 3.1, roofY, 24), windows[0], j * 14, roofY / 2, 8.6);
         place(new T.CylinderGeometry(3.36, 3.36, 0.6, 24), trim, j * 14, roofY, 8.6);
       }
       break;

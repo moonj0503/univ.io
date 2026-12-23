@@ -198,9 +198,15 @@ test('화단은 한 칸 안에 피고 연결된 변의 테두리만 사라진다
   const plots = [[0, 0], [1, 0], [1, 1]].map(([x, y], id) => ({ x, y, id, type: 'flowerbed', level: id + 1 }));
   const { surfaces, features } = landscapePlan(plots);
   assert.equal(surfaces.filter(p => p.kind === 'rim').length, 8);
-  assert.equal(features.length, 5 + 6 + 7);
-  for (const { x, y, owner, kind } of features) {
-    assert.equal(kind, 'bloom');
+  for (const plot of plots) {
+    const plants = features.filter(f => f.owner === plot);
+    const trees = plants.filter(f => f.kind === 'tree');
+    const flowers = plants.filter(f => f.kind === 'bloom');
+    assert.equal(trees.length, 1);
+    assert.equal(flowers.length, 4 + plot.level);
+    assert.ok(flowers.every(f => f.scale <= .5 && f.y > trees[0].y));
+  }
+  for (const { x, y, owner } of features) {
     assert.equal(Math.floor(x), owner.x);
     assert.equal(Math.floor(y), owner.y);
   }
@@ -233,6 +239,23 @@ test('every landscape level changes its geometry only when the upgrade completes
       previous = improved;
     }
   }
+});
+
+test('different levels keep a footbridge until both roofs match', () => {
+  const { map, faces } = recordCampus();
+  const first = { id: 1, type: 'administration', x: 3, y: 2, exterior: 'glass', completeDay: 0 };
+  const second = { ...first, id: 2, x: 5, level: 2 };
+  const state = { day: 0, buildings: [first, second] };
+  const roofs = () => faces.filter(f => f.color === EXTERIORS.glass.roof[0]).length;
+  const bridge = () => faces.some(f => f.color === '#405a6a');
+  map.draw(state);
+  assert.equal(roofs(), 2);
+  assert.ok(bridge());
+  faces.length = 0;
+  first.level = 2;
+  map.draw(state);
+  assert.equal(roofs(), 1);
+  assert.ok(!bridge());
 });
 
 test('a staggered mixed group has one material, leaves its empty corner open, and shares hit testing', () => {

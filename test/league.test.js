@@ -24,6 +24,17 @@ test('방장과 준비, 정원, 참가 조건을 검사한다',()=>{
   start(r,r.players[0],1);
   assert.throws(()=>start(r,r.players[0],1));
 });
+test('20배속은 1초에 20일 진행하며 재접속 시 소수 초도 누적한다',()=>{
+  const r=match();
+  Object.assign(r,settings({...r,speed:20}));
+  start(r,r.players[0],1000);
+  advance(r,1999);
+  assert.equal(r.players[0].state.day,19);
+  const restored=structuredClone(r);
+  advance(restored,2000);
+  assert.deepEqual(restored.players.map(p=>p.state.day),[20,20]);
+  assert.throws(()=>settings({...r,speed:21}));
+});
 test('5배속 1분 복구, 중복 요청, 비공개 정보와 권한',()=>{
   const r=match(), p=r.players[0];
   start(r,p,1);

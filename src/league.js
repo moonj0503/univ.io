@@ -1,6 +1,7 @@
 import * as game from './game.js';
 import { COLLEGES, DIFFICULTIES, UNIVERSITY_COUNT } from './catalog.js';
 
+export const matchSpeeds = [0.5, 1, 5, 20, 60];
 export const commands = new Set([
   'markNewsRead','editTuition','changeLoan','editCollege','editVenture','openCollege',
   'startBatchConstruction','demolishBuilding','startUpgrade','startGroupUpgrade',
@@ -20,7 +21,7 @@ export function label(value) {
 export function settings({ title, limit, years, speed, difficulty, colleges, privateRoom }) {
   check(Number.isInteger(limit) && limit >= 2 && limit <= 8);
   check(Number.isInteger(years) && years >= 10 && years <= 100);
-  check([0.5,1,5,60].includes(speed) && Object.hasOwn(DIFFICULTIES,difficulty));
+  check(matchSpeeds.includes(speed) && Object.hasOwn(DIFFICULTIES,difficulty));
   check(Array.isArray(colleges) && colleges.length === 3 && new Set(colleges).size === 3 &&
     colleges.every(id => typeof id === 'string' && Object.hasOwn(COLLEGES,id)), '단과대 3곳을 골라 주세요.');
   return { title:label(title), limit, years, speed, difficulty, colleges, privateRoom:!!privateRoom };

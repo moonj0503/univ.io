@@ -1,11 +1,11 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { facing } from './catalog.js';
+import { facing, plotPoint } from './catalog.js';
 import { bloomColor, landscapePlan } from './landscape.js';
 import { crossingStripes, roadGate, walkwayPlan } from './walkway.js';
-import { buildingGroups, buildingLinks } from './game.js';
-import { site } from './campus-space.js';
-import { architecture, foliage } from './architecture.js';
+import { buildingGroups, buildingLinks, joinsWalls, isBuildingStructure } from './game.js';
+import { site, wallJoint } from './campus-space.js';
+import { architecture, foliage, joinedFacade, joinedBay } from './architecture.js';
 
 const cube = new T.BoxGeometry();
 const round = new T.CylinderGeometry(0.5, 0.5, 1, 24);
@@ -226,11 +226,11 @@ export function buildWorld(group, buildings, day, options, season, focus) {
       select(owner.id);
       const top = kind === 'stone' || kind === 'grass' ? .04 : kind === 'deck' ? .085 : kind === 'rim' ? .12 : .06;
       if (kind === 'rim') {
-        box(0x93654e, x, .044, z, w, .088, h);
+        box(0x93654e, x, .025, z, w, .05, h);
         for (let i = 0; i < 4; i++) {
           const offset = (i - 1.5) / 4;
-          box(i % 2 ? 0xe9c9a1 : 0xf2dbb7, x + (w === 1 ? offset : 0), .104,
-            z + (h === 1 ? offset : 0), w === 1 ? .242 : .09, .04, h === 1 ? .242 : .09);
+          box(i % 2 ? 0xe9c9a1 : 0xf2dbb7, x + (w === 1 ? offset : 0), .06,
+            z + (h === 1 ? offset : 0), w === 1 ? .242 : .08, .022, h === 1 ? .242 : .08);
         }
       } else (round ? disc : box)(colors[kind], x, top / 2, z, w, top, h);
     }
@@ -259,6 +259,29 @@ export function buildWorld(group, buildings, day, options, season, focus) {
         for (const j of [-1, 1]) box(0x885c37, x + j * .3, .26, z, .04, .46, .04);
         box(0xa17d51, x, .51, z, .74, .07, .37);
       }
+    }
+  }
+  const links = buildingLinks(buildings, day).filter(link => isBuildingStructure(link.first.type));
+  const joints = new Map();
+  const rowEnds = new Map();
+  const seams = new Map();
+  for (const link of links) {
+    if (!joinsWalls(link.first, link.second)) continue;
+    const joint = wallJoint(link);
+    joints.set(link, joint);
+    if (joint.right) rowEnds.set([joint.seam, joint.to].join(','), joint);
+    for (const { building } of joint.wings) {
+      if (!seams.has(building)) seams.set(building, []);
+      seams.get(building).push(joint);
+    }
+  }
+  // Close the interior corner where four matching wings meet.
+  for (const [link, joint] of joints) {
+    if (!joint.right) continue;
+    const previous = rowEnds.get([joint.seam, joint.from].join(','));
+    const above = previous?.wings[0].building;
+    if (above && above.type === link.first.type && joinsWalls(above, link.first)) {
+      previous.end = joint.start = joint.from;
     }
   }
   for (const b of buildings) {
@@ -342,15 +365,53 @@ export function buildWorld(group, buildings, day, options, season, focus) {
       sy = stone && b.type === 'main' ? rise / 23.55 : 0.055;
     box(granite, x, 0.016, z, w - 0.08, 0.032, d - 0.12);
     model(architecture(b.type, style, level, tall, detail, distant), x, 0.03, z, sx, sy, sz);
-    glow(x, 0.061, front - 0.11, 0.86);
+    const buried = offset => {
+      const point = plotPoint(b, offset, d / 2);
+      return seams.get(b)?.some(({ right, seam, start, end }) => {
+        const along = right ? point.y : point.x;
+        return (right ? point.x : point.y) === seam && along >= start && along <= end;
+      });
+    };
+    if (!buried(0)) glow(x, 0.061, front - 0.11, 0.86);
     for (const j of [-1, 1]) {
+      if (buried(j * w * .39)) continue;
       box(grass, x + j * w * 0.31, 0.079, front - 0.175, w * 0.32, 0.108, 0.17);
       if (!distant) tree(x + j * w * 0.39, front - 0.165, 0.65);
     }
   }
   // Connect adjoining facades within the actual shared edge, including staggered plots.
-  for (const { first, second, side } of buildingLinks(buildings, day)) {
-    if (merged.has(first)) continue;
+  for (const link of links) {
+    const { first, second, side } = link;
+    if (joints.has(link)) {
+      const { right, seam, start, end, wings } = joints.get(link);
+      const span = end - start, center = (start + end) / 2;
+      if (link.aligned && ['brick', 'stone'].includes(first.exterior) &&
+          wings.every(w => w.lateral && w.building.exterior === first.exterior) &&
+          wings[0].end === wings[1].end && wings[0].reach === wings[1].reach) {
+        const { level, tall, width, height } = site(first, day);
+        const floors = 2 + level + Number(tall);
+        select(first.id);
+        const ridge = (wings[0].start + wings[0].end) / 2;
+        const x = right ? seam : ridge, z = right ? ridge : seam;
+        const detail = !focus || Math.hypot(focus.x - x, focus.z - z) < focus.distance;
+        model(joinedBay(right, floors, first.exterior, detail), x, .03, z,
+          width / (right ? 41 : 24), .055, height / (right ? 24 : 41));
+      }
+      for (const { building, reach, lateral } of wings) {
+        select(building.id);
+        const { level, tall, x, z } = site(building, day);
+        const floors = 2 + level + Number(tall);
+        const axis = seam + (building === first ? -1 : 1) * reach / 2;
+        const style = building.exterior ?? 'concrete';
+        const detail = !focus || Math.hypot(focus.x - x, focus.z - z) < focus.distance;
+        const along = reach / (lateral ? (style === 'concrete' ? 6 : 2) : 5);
+        const across = span / (lateral ? 16 : 38);
+        model(joinedFacade(style, floors, right, lateral, detail),
+          right ? axis : center, .03, right ? center : axis,
+          right ? along : across, .055, right ? across : along);
+      }
+      continue;
+    }
     select(first.id);
     const a = site(first, day),
       b = site(second, day),

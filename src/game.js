@@ -4,6 +4,15 @@ const DAY_MS = 86400000;
 const firstDay = Date.UTC(SETTINGS.startYear, 2, 1);
 const options = ['research', 'support', 'program'];
 const limit = (number, min, max) => Math.max(min, Math.min(max, number));
+// Only the local sandbox server enables this flag. Never serialize Infinity.
+export const unlimitedFunds = import.meta.unlimitedFunds === true;
+export const availableCash = state => unlimitedFunds ? Infinity : state.cash;
+
+function recordCapital(state, cost) {
+  if (!unlimitedFunds) state.cash = round(state.cash - cost);
+  state.current.capital = round(state.current.capital + cost);
+}
+
 const round = (number) => Math.round(number * 100) / 100;
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 const success = { ok: true };
@@ -262,9 +271,13 @@ export function buildingLinks(buildings, day) {
   return links;
 }
 
-export function buildingGroups(buildings, day) {
+// Visual joins use the completed level. Management still groups every adjacent wing.
+export const joinsWalls = (a, b) => (a.level ?? 1) === (b.level ?? 1);
+
+export function buildingGroups(buildings, day, visual = false) {
   const neighbors = new Map(buildings.map((building) => [building, []]));
   for (const { first, second } of buildingLinks(buildings, day)) {
+    if (visual && isBuildingStructure(first.type) && !joinsWalls(first, second)) continue;
     neighbors.get(first).push(second);
     neighbors.get(second).push(first);
   }
@@ -393,9 +406,8 @@ export function expandCampus(state, parcels, campus = 1) {
   if (parcels.some((parcel) => !validParcel(parcel) || !available.has(key(parcel))) ||
     new Set(parcels.map(key)).size !== parcels.length) return failure('선택할 수 없는 부지가 포함돼 있습니다.');
   const cost = parcels.length * CAMPUS_EXPANSION.cost;
-  if (state.cash < cost) return failure('캠퍼스 부지 매입비가 부족합니다.');
-  state.cash = round(state.cash - cost);
-  state.current.capital = round(state.current.capital + cost);
+  if (availableCash(state) < cost) return failure('캠퍼스 부지 매입비가 부족합니다.');
+  recordCapital(state, cost);
   const landKey = campus === 2 ? 'secondaryParcels' : 'parcels';
   state[landKey] = [...campusParcels(state, campus), ...parcels.map(({ x, y }) => ({ x, y }))];
   notify(state, 'expansion', '캠퍼스 확장', '부지 ' + parcels.length + '곳을 매입했습니다.');
@@ -539,7 +551,7 @@ export function assessPaving(state, points, layer, remove = false, campus = 1) {
     changes.set(key, replacement);
   }
   const cost = remove ? 0 : changes.size * tool.cost;
-  if (cost && state.cash < cost) return { ...failure('포장에 필요한 현금이 부족합니다.'), cost, changes };
+  if (cost && availableCash(state) < cost) return { ...failure('포장에 필요한 현금이 부족합니다.'), cost, changes };
   return { ok: true, cost, changes };
 }
 
@@ -561,8 +573,7 @@ export function editPaving(state, points, layer, remove = false, campus = 1) {
   updated.push(...changes.values());
   state.paving = updated;
   if (cost) {
-    state.cash = round(state.cash - cost);
-    state.current.capital = round(state.current.capital + cost);
+    recordCapital(state, cost);
   }
   return success;
 }
@@ -620,7 +631,7 @@ export function assessPlacement(state, type, x, y, campus = 1, rotation = 0) {
       return failure('이 캠퍼스의 기존 대학병원과 변을 한 칸 이상 맞대어 지어 주세요.');
     }
   }
-  if (state.cash < constructionCost(type, state)) return failure('공사비가 부족합니다.');
+  if (availableCash(state) < constructionCost(type, state)) return failure('공사비가 부족합니다.');
   return success;
 }
 
@@ -629,8 +640,7 @@ export function startBuilding(state, type, x, y, campus = 1, rotation = 0) {
   if (!validation.ok) return validation;
   const spec = FACILITIES[type];
   const cost = constructionCost(type, state);
-  state.cash = round(state.cash - cost);
-  state.current.capital = round(state.current.capital + cost);
+  recordCapital(state, cost);
   const completeDay = state.day + spec.duration;
   const building = { id: state.nextBuilding++, type, x, y, rotation, level: 1, startDay: state.day, completeDay,
     conditionDay: completeDay, exterior: DEFAULT_EXTERIOR, campus };
@@ -650,14 +660,13 @@ export function assessBatchConstruction(state, type, sites, campus = 1) {
     if (!result.ok) return result;
     buildings.push(result.building);
   }
-  return { ok: true, buildings, cost: round(state.cash - trial.cash) };
+  return { ok: true, buildings, cost: round(trial.current.capital - state.current.capital) };
 }
 
 export function startBatchConstruction(state, type, sites, campus = 1) {
   const result = assessBatchConstruction(state, type, sites, campus);
   if (!result.ok) return result;
-  state.cash = round(state.cash - result.cost);
-  state.current.capital = round(state.current.capital + result.cost);
+  recordCapital(state, result.cost);
   state.nextBuilding += result.buildings.length;
   state.buildings.push(...result.buildings);
   return result;
@@ -724,10 +733,9 @@ export function changeExterior(state, id, exterior) {
 }
 
 function applyExterior(state, buildings, exterior, cost) {
-  if (cost > 0 && state.cash < cost) return failure('외관 변경 비용이 부족합니다.');
+  if (cost > 0 && availableCash(state) < cost) return failure('외관 변경 비용이 부족합니다.');
   if (cost) {
-    state.cash = round(state.cash - cost);
-    state.current.capital = round(state.current.capital + cost);
+    recordCapital(state, cost);
   }
   for (const building of buildings) building.exterior = exterior;
   return success;
@@ -760,14 +768,13 @@ export function startUpgrade(state, id) {
   if (!next) return failure(building
     ? '현재 시설은 업그레이드할 수 없습니다. 현재 최대 레벨은 ' + maximumBuildingLevel(state, building) + '입니다.'
     : '업그레이드할 시설을 찾을 수 없습니다.');
-  if (state.cash < next.cost) return failure('시설 업그레이드 비용이 부족합니다.');
+  if (availableCash(state) < next.cost) return failure('시설 업그레이드 비용이 부족합니다.');
   scheduleUpgrades(state, [{ building, ...next }], next.cost);
   return success;
 }
 
 function scheduleUpgrades(state, orders, cost) {
-  state.cash = round(state.cash - cost);
-  state.current.capital = round(state.current.capital + cost);
+  recordCapital(state, cost);
   for (const { building, level, duration } of orders) {
     building.upgrade = { level, startDay: state.day, completeDay: state.day + duration };
   }
@@ -793,7 +800,7 @@ export function startGroupUpgrade(state, id, approvedQuote) {
     return failure('업그레이드 대상이나 비용이 바뀌었습니다. 창을 닫고 새 견적을 확인해 주세요.');
   }
   if (!quote.duration) return failure('지금 업그레이드할 수 있는 시설이 없습니다.');
-  if (state.cash < quote.cost) return failure('일괄 업그레이드 비용이 부족합니다.');
+  if (availableCash(state) < quote.cost) return failure('일괄 업그레이드 비용이 부족합니다.');
   const byId = new Map(state.buildings.map((building) => [building.id, building]));
   const orders = quote.entries.filter(({ level }) => level).map((entry) => ({ ...entry, building: byId.get(entry.id) }));
   scheduleUpgrades(state, orders, quote.cost);
@@ -841,10 +848,9 @@ export function startBatchMaintenance(state, approved) {
   if (!quote || JSON.stringify(quote) !== JSON.stringify(approved)) {
     return failure('보수 대상이나 견적이 바뀌었습니다. 다시 선택해 주세요.');
   }
-  if (state.cash < quote.cost) return failure('시설 보수비가 부족합니다.');
+  if (availableCash(state) < quote.cost) return failure('시설 보수비가 부족합니다.');
   const byId = new Map(state.buildings.map(b => [b.id, b]));
-  state.cash = round(state.cash - quote.cost);
-  state.current.capital = round(state.current.capital + quote.cost);
+  recordCapital(state, quote.cost);
   for (const { id, duration, cost } of quote.entries) {
     byId.get(id).maintenance = { startDay: state.day, completeDay: state.day + duration, cost };
   }
@@ -879,7 +885,7 @@ export function editCollege(state, id, change) {
   }
   const count = enrollment(state, college) || next.quota;
   const increase = collegeCost(next, count) - collegeCost(college, count);
-  if (increase > 0 && state.cash < monthlyCosts(state).total + increase) {
+  if (increase > 0 && availableCash(state) < monthlyCosts(state).total + increase) {
     return failure('현금이 부족해 월 운영 예산을 늘릴 수 없습니다.');
   }
   Object.assign(college, next);
@@ -895,9 +901,8 @@ export function openCollege(state, id) {
   if (campusCapacity(state) - enrollment(state) - quotas < 50) {
     return failure('신입생 50명을 수용할 추가 강의 공간이 필요합니다.');
   }
-  if (state.cash < SETTINGS.launchCost) return failure('단과대 신설비가 부족합니다.');
-  state.cash = round(state.cash - SETTINGS.launchCost);
-  state.current.capital += SETTINGS.launchCost;
+  if (availableCash(state) < SETTINGS.launchCost) return failure('단과대 신설비가 부족합니다.');
+  recordCapital(state, SETTINGS.launchCost);
   state.colleges.push(newCollege(id));
   notify(state, 'college', COLLEGES[id].name + ' 신설', '다음 입시부터 신입생을 모집합니다.');
   return success;
@@ -910,9 +915,10 @@ export function editTuition(state, amount) {
 }
 
 export function changeLoan(state, amount) {
+  if (unlimitedFunds) return failure('무제한 자금 모드에서는 대출을 사용하지 않습니다.');
   if (!Number.isInteger(amount) || amount === 0) return failure('백만 원 단위의 금액을 입력해 주세요.');
   if (amount > 0 && state.debt + amount > SETTINGS.loanLimit) return failure('대출 한도를 넘었습니다.');
-  if (amount < 0 && (-amount > state.debt || -amount > state.cash)) return failure('상환할 대출 잔액이나 현금이 부족합니다.');
+  if (amount < 0 && (-amount > state.debt || -amount > availableCash(state))) return failure('상환할 대출 잔액이나 현금이 부족합니다.');
   state.debt += amount;
   state.cash = round(state.cash + amount);
   return success;
@@ -996,7 +1002,7 @@ export function editVenture(state, id, budget) {
   }
   const project = ventureState(state, id);
   const increase = budget - project.budget;
-  if (increase > 0 && state.cash < monthlyCosts(state).total + increase) return failure('사업 예산을 늘릴 현금이 부족합니다.');
+  if (increase > 0 && availableCash(state) < monthlyCosts(state).total + increase) return failure('사업 예산을 늘릴 현금이 부족합니다.');
   (state.ventures ??= {})[id] = { ...project, budget };
   return success;
 }
@@ -1054,8 +1060,8 @@ function monthlyAccounting(state) {
   for (const key of ['staff', 'facilities', 'programs', 'interest']) current[key] = round(current[key] + costs[key]);
   current.spending = round(current.spending + costs.total);
   const previousCash = state.cash;
-  state.cash = round(state.cash + income + ventureRevenue - costs.total);
-  if (previousCash >= 0 && state.cash < 0) {
+  if (!unlimitedFunds) state.cash = round(state.cash + income + ventureRevenue - costs.total);
+  if (previousCash >= 0 && availableCash(state) < 0) {
     notify(state, 'finance', '운영 자금 부족', '부족액 ' + -state.cash + '백만 원 · 예산을 줄이거나 대출을 신청하세요.');
   }
   if (!state.campaignYear) return;
@@ -1145,7 +1151,7 @@ function evaluateResearch(state, term) {
     college.grants = round(college.grants + grant);
     state.current.grants = round(state.current.grants + grant);
     state.current.revenue = round(state.current.revenue + grant);
-    state.cash = round(state.cash + grant);
+    if (!unlimitedFunds) state.cash = round(state.cash + grant);
     return { id: college.id, publications: papers, grants: grant, investment };
   });
   (state.researchTerms ??= []).push({ year: state.campaignYear, term, rows });

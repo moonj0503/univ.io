@@ -25,8 +25,8 @@ export const EXTERIOR_COMBO_POINTS = .1;
 export const EXTERIORS = {
   concrete: { name: '콘크리트형', shape: '엇갈린 테라스 · 깊은 현관 · 옥상 정원', costPerTile: 0, preference: 0,
     walls: ['#a6a49e', '#787b7d', '#b8b6ad'], roof: ['#727678', '#555c60', '#8e9290'] },
-  glass: { name: '유리형', shape: '곡면 유리 외벽 · 수직 창틀 · 평지붕', costPerTile: 10, preference: .1,
-    walls: ['#67889c', '#476675', '#a2bcc4'], roof: ['#8aa7b4', '#567a8c', '#7796a1'] },
+  glass: { name: '유리형', shape: '직선형 유리 외벽 · 은빛 창틀 · 평지붕', costPerTile: 10, preference: .1,
+    walls: ['#89a9b8', '#7294a5', '#b9cfd7'], roof: ['#9bb5bf', '#809eac', '#91acb6'] },
   brick: { name: '벽돌형', shape: '쌍박공 · 원형 창 · 벽돌 굴뚝', costPerTile: 20, preference: .2,
     walls: ['#aa6954', '#854f3d', '#c68b6b'], roof: ['#86483c', '#63342e', '#a06149'] },
   stone: { name: '석조형', shape: '아치 현관 · 석탑 · 사면 경사지붕', costPerTile: 30, preference: .3,

@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { campusWalks } from '../src/campus.js';
-import { site, seasonAt, sceneKey } from '../src/campus-space.js';
+import { site, seasonAt, sceneKey, wallJoint } from '../src/campus-space.js';
 import {
   createGame,
+  buildingLinks,
+  buildingGroups,
   gameDate,
   readSave,
   changeExterior,
@@ -14,6 +16,24 @@ import {
 const hall = { id: 2, type: 'hall', x: 0, y: 1, exterior: 'stone', completeDay: 0 };
 const annex = { ...hall, id: 3, x: 3, exterior: 'glass' };
 const grid = { width: 12, height: 8 };
+
+test('wall joins use completed levels per edge without splitting management groups', () => {
+  const third = { ...annex, x: 6, id: 4, level: 2 };
+  const row = [hall, { ...annex, level: 1, upgrade: { completeDay: 5 } }, third];
+  const joint = wallJoint(buildingLinks(row, 0)[0]);
+  assert.ok(Math.abs(joint.end - joint.start - 4 / 3) < 1e-6);
+  assert.equal(buildingGroups(row, 0).length, 1);
+  assert.deepEqual(buildingGroups(row, 0, true).map(g => g.length), [2, 1]);
+  row[1].level = 2;
+  assert.deepEqual(buildingGroups(row, 5, true).map(g => g.length), [1, 2]);
+});
+
+test('staggered hospitals join across a single tile without extending past it', () => {
+  const a = { ...hall, type: 'hospital' };
+  const b = { ...a, id: 3, x: 3, y: 3 };
+  const joint = wallJoint(buildingLinks([a, b], 0)[0]);
+  assert.ok(joint.start >= 3 && joint.end <= 4 && joint.end - joint.start > .65);
+});
 
 test('3D seasons follow calendar months across the year boundary', () => {
   for (let day = 0; day < 730; day++) {

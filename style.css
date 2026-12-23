@@ -400,6 +400,11 @@ dialog::backdrop { background: #30241d80; }
 .facility-list button:disabled small { color: var(--brick-deep); }
 .speeds { border-radius: 10px; }
 .speeds button { min-height: 35px; min-width: 38px; border-radius: 6px; }
+@media (max-width: 410px) {
+  .speeds button { min-width: 0; padding-inline: 4px; font-size: .74rem; flex: 1; }
+  .speeds { flex: 1; max-width: 244px; }
+  .time { gap: 6px; }
+}
 .map-tools button { min-height: 40px; min-width: 39px; }
 .campus-switch button { min-height: 34px; }
 .tabs { scroll-snap-type: x proximity; }

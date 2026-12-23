@@ -42,6 +42,30 @@ export function site(building, day) {
   return { x: building.x + width / 2, z: building.y + height / 2, width, height, group, level, tall, works, rise };
 }
 
+// Project the shell (38 by 16 model units on a 41 by 24 plot) onto the shared edge.
+// A quarter turn exchanges the shallow side setback and the deeper entrance setback.
+export function wallJoint({ first, second, side }) {
+  const right = side === 'right';
+  const axis = right ? 'y' : 'x', size = right ? 'height' : 'width';
+  const from = Math.max(first[axis], second[axis]);
+  const to = Math.min(first[axis] + buildingSpec(first)[size], second[axis] + buildingSpec(second)[size]);
+  const wings = [first, second].map(building => {
+    const { width, height } = buildingSpec(building);
+    const across = right ? height : width;
+    const along = right ? width : height;
+    const lateral = Boolean(building.rotation % 2) !== right;
+    const start = right ? building.y : building.x;
+    const inset = Math.min(across * (lateral ? 4 / 24 : 1.5 / 41), (to - from) / 6);
+    // Concrete upper floors step back on alternate sides.
+    const concrete = (building.exterior ?? 'concrete') === 'concrete';
+    const reach = along * (lateral ? (concrete ? 6 / 41 : 2 / 41) : 5 / 24);
+    return { building, start: start + inset, end: start + across - inset, reach, lateral };
+  });
+  const start = Math.max(...wings.map(w => w.start));
+  const end = Math.min(...wings.map(w => w.end));
+  return { right, seam: right ? second.x : second.y, start, end, from, to, wings };
+}
+
 export function sceneKey(buildings, day, options) {
   const { grid, landRevision, paving } = options;
   return [

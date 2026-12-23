@@ -1,6 +1,8 @@
 import { buildingSpec } from './catalog.js';
 
-const flowerSpots = [[0, 0], [-1, -1], [1, 1], [1, -1], [-1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]];
+// Stagger two low rows in front of a small tree. Upgrades fill the gaps.
+const flowerSpots = [[-.29, .76], [0, .76], [.29, .76], [-.19, .57], [.19, .57],
+  [0, .57], [-.145, .76], [.145, .76], [.33, .57]];
 const petals = [
   ['#ff4876', '#fff4d6', '#ff97bd'],
   ['#f45d49', '#ffcf46', '#ffefe1'],
@@ -46,20 +48,24 @@ export function landscapePlan(group) {
     const patch = (kind, x, y, w, h, round = false) => surfaces.push({ owner, kind, x, y, w, h, round });
     const feature = (kind, x, y) => features.push({ owner, kind, x, y });
     const level = owner.level ?? 1;
-    patch(type === 'plaza' ? 'stone' : type === 'flowerbed' ? 'soil' : 'grass', cx, cy, 1, 1);
+    patch(type === 'plaza' ? 'stone' : 'grass', cx, cy, 1, 1);
     const outside = directions.filter(([dx, dy]) => !has(x + dx, y + dy));
     for (const [dx, dy] of outside) {
       edges.push({ x: cx + dx / 2, y: cy + dy / 2, dx, dy });
       if (!lake) patch(type === 'flowerbed' ? 'rim' : 'border', cx + dx * .46, cy + dy * .46, dx ? .08 : 1, dy ? .08 : 1);
     }
     if (type === 'flowerbed') {
-      flowerSpots.slice(0, 4 + level).forEach(([u, v], index) => {
+      const left = has(x - 1, y) ? 0 : .1;
+      const right = has(x + 1, y) ? 0 : .1;
+      patch('soil', cx + (left - right) / 2, y + .665, 1 - left - right, .41);
+      const bias = Math.sin(x * 73 + y * 37 + 1);
+      features.push({ owner, kind: 'tree', x: cx + .17 * bias, y: y + .29,
+        scale: .73 + .06 * bias + .025 * (level - 1) });
+      flowerSpots.slice(0, 4 + level).forEach(([dx, dy], index) => {
         const seed = x * 73 + y * 37 + index * 19;
-        const spread = (dx, dy) => has(x + dx, y + dy) ? .326 : .25;
         features.push({ owner, kind: 'bloom', index: index + Math.abs(x + 2 * y) % 3,
-          x: cx + u * spread(u, 0) + .037 * Math.sin(seed * 3),
-          y: cy + v * spread(0, v) + .037 * Math.cos(seed * 5),
-          scale: index === 0 ? 1.17 : .92 + .105 * Math.sin(seed * 7), angle: seed * 2.4 });
+          x: cx + dx + .01 * Math.sin(seed * 3), y: y + dy + .012 * Math.cos(seed * 5),
+          scale: .46 + .035 * Math.sin(seed * 7), angle: seed * 2.4 });
       });
       continue;
     }

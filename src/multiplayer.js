@@ -1,5 +1,5 @@
 import { COLLEGES, DIFFICULTIES } from './catalog.js';
-import { commands } from './league.js';
+import { commands, matchSpeeds } from './league.js';
 import * as game from './game.js';
 
 const api = ['localhost','127.0.0.1'].includes(location.hostname)
@@ -62,7 +62,7 @@ export function multiplayer({toast,begin,update,cancel,pause}) {
       <label>공개 범위<select name="visibility"><option>공개</option><option>비공개</option></select></label>
       <label>최대 인원<input name="limit" type="number" min="2" max="8" required value="8"></label>
       <label>경기 기간 (년)<input name="years" type="number" min="10" max="100" required value="30"></label>
-      <label>고정 배속<select name="speed"><option>0.5</option><option>1</option><option selected>5</option><option>60</option></select></label>
+      <label>고정 배속<select name="speed">${matchSpeeds.map(s=>'<option'+(s===5?' selected':'')+'>'+s+'</option>').join('')}</select></label>
       <label>난이도<select name="difficulty"><option value="easy">쉬움</option><option value="hard" selected>어려움</option><option value="impossible">불가능</option></select></label></div>
       <p id="mp-time"></p><h3>공통 단과대 3곳</h3><div class="mp-colleges">${Object.entries(COLLEGES).map(([id,c],i)=>'<label><input type="checkbox" name="college" value="'+id+'" '+(i<3?'checked':'')+'>'+c.name+'</label>').join('')}</div>
       <div class="mp-line">${button('back','이전')}<button class="primary">방 만들기</button></div></form>`);

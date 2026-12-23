@@ -37,7 +37,11 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const inspector = $('#inspector');
 const management = $('#management');
 const dialog = $('#dialog');
-const saveKey = 'univ-io-v1';
+const saveKey = game.unlimitedFunds ? 'univ-io-sandbox-v1' : 'univ-io-v1';
+if (game.unlimitedFunds) {
+  document.title = '무제한 자금 · 대학교 키우기';
+  $('.brand strong').textContent = '무제한 자금 모드';
+}
 const lightingKey = 'univ-io-day-night';
 const lightingButton = $('#day-night');
 const markerKey = 'univ-io-building-labels';
@@ -101,6 +105,7 @@ const people = (value) => integer.format(value) + '명';
 const money = (value) => Math.abs(value) >= 100
   ? decimal.format(value / 100) + '억 원'
   : decimal.format(value) + '백만 원';
+const cashText = amount => game.unlimitedFunds ? '∞ 무제한' : money(amount);
 const operatingCostRange = ({ minCost, maxCost }) => money(minCost) + ' ~ ' + money(maxCost);
 const rate = (value) => value === null ? '—' : decimal.format(value) + '%';
 const points = (value) => decimal.format(value) + '점';
@@ -264,7 +269,7 @@ function renderHeader() {
   $('#year').textContent = match ? (match.done ? '경기 종료' : (state.campaignYear || 0) + ' / ' + match.years + '년차') :
     DIFFICULTIES[state?.difficulty ?? difficulty].name + ' · ' + (state?.campaignYear ? '운영 ' + state.campaignYear + '년차' : '개교 준비');
   $('#date').textContent = calendar(state?.day ?? 0);
-  $('#cash').textContent = money(state?.cash ?? DIFFICULTIES[difficulty].cash);
+  $('#cash').textContent = cashText(state?.cash ?? DIFFICULTIES[difficulty].cash);
   $('#cash').classList.toggle('cash-warning', (state?.cash ?? 0) < 0);
   $('#rank').textContent = state ? game.currentRank(state) + '위' : '—';
   $('#preference-stat').disabled = !state;
@@ -350,7 +355,7 @@ function kickoffPanel() {
     </button>`).join('');
   const levels = Object.entries(DIFFICULTIES).map(([id, spec]) =>
     '<button data-action="difficulty" data-id="' + id + '"><strong>' + spec.name +
-    '</strong><span>' + money(spec.cash) + '</span><small>연 금리 ' + rate(spec.interest * 100) + '</small></button>').join('');
+    '</strong><span>' + cashText(spec.cash) + '</span>' + (game.unlimitedFunds ? '' : '<small>연 금리 ' + rate(spec.interest * 100) + '</small>') + '</button>').join('');
   return '<h2 id="level-title">난이도와 설립 자금</h2>' +
     '<div class="levels" role="group" aria-labelledby="level-title">' + levels + '</div>' +
     '<h2 id="college-title">개교할 단과대 <span id="choice-count"></span></h2>' +
@@ -424,9 +429,9 @@ function expansionPanel() {
       (limit.next ? ' 본관을 업그레이드하면 더 확장할 수 있습니다.' : '') + '</p>' : '') +
     line('부지 한 곳', '2×2 · ' + money(CAMPUS_EXPANSION.cost)) +
     line('선택한 부지', expansion.size + '곳 · ' + expansion.size * CAMPUS_EXPANSION.size ** 2 + '칸') +
-    line('총 매입비', money(total)) + line('보유 현금', money(state.cash)) +
-    (total > state.cash && expansion.size ? '<p class="notice">선택한 부지를 매입할 현금이 부족합니다.</p>' : '') +
-    '<div class="panel-actions">' + btn('선택 부지 매입', 'purchase-land', '', 'primary', !expansion.size || total > state.cash) +
+    line('총 매입비', money(total)) + line('보유 현금', cashText(state.cash)) +
+    (total > game.availableCash(state) && expansion.size ? '<p class="notice">선택한 부지를 매입할 현금이 부족합니다.</p>' : '') +
+    '<div class="panel-actions">' + btn('선택 부지 매입', 'purchase-land', '', 'primary', !expansion.size || total > game.availableCash(state)) +
     btn('취소', 'cancel-expansion') + '</div>';
 }
 
@@ -455,7 +460,7 @@ function placementPanel() {
   const result = point ? assessSite(point) : null;
   const coordinates = point ? tileName(point) : '';
   if (!state) {
-    return panelHead('본관 위치를 정하세요', '지도에서 ' + gridLabel(spec) + ' 부지를 선택하세요. 본관은 무료로 완공된 상태에서 시작합니다.', '2단계 · ' + DIFFICULTIES[difficulty].name + ' · ' + money(DIFFICULTIES[difficulty].cash)) +
+    return panelHead('본관 위치를 정하세요', '지도에서 ' + gridLabel(spec) + ' 부지를 선택하세요. 본관은 무료로 완공된 상태에서 시작합니다.', '2단계 · ' + DIFFICULTIES[difficulty].name + ' · ' + cashText(DIFFICULTIES[difficulty].cash)) +
       rotate + '<p>' + [...choosing].map(id => COLLEGES[id].name).join(' · ') + '</p>' +
       '<p class="notice" aria-live="polite">' + (result ? (result.ok ? '선택한 위치 · ' + coordinates : result.message) : '지도에서 원하는 위치를 클릭하세요.') + '</p>' +
       '<div class="panel-actions">' + btn('본관 배치 확정', 'begin', '', 'primary', !result?.ok) +
@@ -477,7 +482,7 @@ function placementPanel() {
     line(sites ? '여러 개 배치 중' : '한 개 배치 중', btn(sites ? '한 개만 배치' : '여러 개 배치', 'toggle-batch')) +
     rotate +
     (sites ? line('선택 ' + sites.length + '개 · 총 공사비', money(total)) +
-      line('보유 현금', money(state.cash)) + actions : '') +
+      line('보유 현금', cashText(state.cash)) + actions : '') +
     line(sites ? '다음 배치 공사비' : '공사비', money(game.constructionCost(placement.type, state, sites?.length))) + line('공사 기간', spec.duration + '일') +
     (placement.type === 'hospital' ? line(sites ? '개당 월 운영비' : '월 운영비 범위', operatingCostRange(game.hospitalFinances(state, 1))) :
       line(sites ? '개당 월 유지비' : '월 유지비', money(game.upkeep(state, spec.upkeep)))) +
@@ -915,15 +920,16 @@ function financePage() {
     ['시설 유지비', -current.facilities], ['단과대 운영 예산', -current.programs], ['이자 비용', -current.interest],
     ['시설 투자·부지 매입·신설 지출', -current.capital],
   ];
-  return title('재정', '대학 금고의 운영수지와 대출을 관리합니다.',
+  return title('재정', game.unlimitedFunds ? '무제한 자금 · 지출은 기록되며 잔액 제한 없이 사용할 수 있습니다.' : '대학 금고의 운영수지와 대출을 관리합니다.',
+    game.unlimitedFunds ? '' :
     '<div>' + btn('대출', 'loan') + ' ' + btn('상환', 'repay', '', 'secondary', state.debt === 0) + '</div>') +
-    cards([['보유 현금', money(state.cash)], ['현재 운영수지', money(balance)], ['대출 잔액', money(state.debt)]]) +
+    cards([['보유 현금', cashText(state.cash)], ['현재 운영수지', money(balance)], ['대출 잔액', money(state.debt)]]) +
     (state.cash < 0 ? '<p class="notice">부족액 ' + money(-state.cash) + ' · 단과대 운영 예산을 줄이거나 한도 내에서 대출을 신청하세요.</p>' : '') +
     '<div class="two-cards"><div>' + table(['현재 연도 항목', '#누적 금액'], values.map(([label, value]) => row([label, number(money(value))]))) +
     '</div><div class="card"><h2>등록금</h2>' +
     line('학생 1인당 월 등록금', integer.format(state.tuition) + '만 원 ' + btn('등록금 변경', 'tuition')) +
-    '<hr class="panel-divider"><h2>대출 조건</h2>' + line('연 이자율', rate(DIFFICULTIES[state.difficulty].interest * 100)) +
-    line('남은 대출 한도', money(SETTINGS.loanLimit - state.debt)) +
+    (game.unlimitedFunds ? '' : '<hr class="panel-divider"><h2>대출 조건</h2>' + line('연 이자율', rate(DIFFICULTIES[state.difficulty].interest * 100)) +
+    line('남은 대출 한도', money(SETTINGS.loanLimit - state.debt))) +
     (report ? '<hr class="panel-divider"><h2>' + report.year + '년차 결산</h2>' +
       line('운영수지', money(report.balance)) + line('시설 투자·부지 매입·신설 지출', money(report.accounts.capital)) +
       (report.withdrawals == null ? '' : line('자퇴 인원', people(report.withdrawals))) +
@@ -1304,10 +1310,10 @@ function batchMaintenanceDialog(buildings, grouped = false) {
     const cost = quote?.cost ?? 0;
     const date = quote && game.gameDate(quote.completeDay);
     $('#repair-total').innerHTML = line('선택 ' + ids.length + '곳 · 총 보수비', money(cost)) +
-      line('보유 현금', money(state.cash)) +
+      line('보유 현금', cashText(state.cash)) +
       (quote ? line('마지막 완료 예정일', date.year + '년 ' + calendar(quote.completeDay)) : '') +
-      (cost > state.cash ? '<p class="budget-alert">보수비가 ' + money(cost - state.cash) + ' 부족합니다.</p>' : '');
-    dialog.querySelector('[type="submit"]').disabled = !quote || cost > state.cash;
+      (cost > game.availableCash(state) ? '<p class="budget-alert">보수비가 ' + money(cost - state.cash) + ' 부족합니다.</p>' : '');
+    dialog.querySelector('[type="submit"]').disabled = !quote || cost > game.availableCash(state);
   }
   all.addEventListener('change', () => {
     for (const box of boxes) box.checked = all.checked;
@@ -1368,7 +1374,7 @@ function budgetDialog(id) {
     const nextCount = count - graduating + draft.quota;
     const total = game.collegeCost(draft, nextCount);
     const current = game.collegeCost(c, count);
-    const shortage = game.monthlyCosts(state).total - current + fx.cost - state.cash;
+    const shortage = game.monthlyCosts(state).total - current + fx.cost - game.availableCash(state);
     output.innerHTML = line('현재 월 지출 → 변경 후', money(current) + ' → ' + money(fx.cost)) +
       line('연간 환산', money(fx.cost * 12)) +
       line('전원 등록 시 월 지출 · ' + people(nextCount), money(total)) +

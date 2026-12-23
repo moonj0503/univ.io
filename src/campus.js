@@ -2,7 +2,7 @@ import { bloomColor, landscapePlan } from './landscape.js';
 import { seasonAt } from './campus-space.js';
 import { crossingStripes, roadGate, walkwayPlan, walkwayWidth } from './walkway.js';
 import { buildingSpec, facing, plotPoint, EXTERIORS, FACILITIES, GRID, transportEntrance } from './catalog.js';
-import { buildingExteriorSummary, buildingGroups, isBuildingStructure } from './game.js';
+import { buildingExteriorSummary, buildingGroups, buildingLinks, isBuildingStructure, joinsWalls } from './game.js';
 
 function lightIntensity(value) {
   const level = Math.max(0, Math.min(1, value));
@@ -136,7 +136,7 @@ export function campusWalks({ left = 0, top = 0, width, height }, owns, building
     const { x, y } = coordinates(cell);
     return adjacentCells(x, y).filter((next) => isOpen(next.x, next.y)).map((next) => key(next.x, next.y));
   };
-  const entrances = buildingForms(buildings, day).flatMap(form => {
+  const entrances = buildingForms(buildings, day, use3DDoors).flatMap(form => {
     const { building } = form;
     const spec = buildingSpec(building);
     if (building.completeDay > day || (!destinations.has(building.type) && !spec.college)) return [];
@@ -548,7 +548,7 @@ const buildingOrder = (a, b) => a.x + a.y - b.x - b.y;
 const exteriorSeeds = { concrete: 11, glass: 23, brick: 37, stone: 71 };
 const facadeMaterials = {
   concrete: { width: .21, panes: ['#58646a', '#49555a'], canopy: '#c9c4b5' },
-  glass: { width: .30, panes: ['#a5cedb', '#6e9ead'], canopy: '#86aab8' },
+  glass: { width: .30, panes: ['#b2d2de', '#94b6c6'], canopy: '#86aab8' },
   brick: { width: .21, panes: ['#53565c', '#484950'], canopy: '#ead5bb' },
   stone: { width: .20, panes: ['#626c72', '#4f575b'], canopy: '#d1be9d' },
 };
@@ -674,8 +674,24 @@ function buildingForm(group, day) {
     right: Math.max(...plots.map(({ x, w }) => x + w)), front: Math.max(...plots.map(({ y, h }) => y + h)) };
 }
 
-function buildingForms(buildings, day) {
-  return buildingGroups(buildings, day).map((group) => buildingForm(group, day)).sort((a, b) => a.depth - b.depth);
+function buildingForms(buildings, day, sharedDoors = false) {
+  return buildingGroups(buildings, day, !sharedDoors).map((group) => buildingForm(group, day)).sort((a, b) => a.depth - b.depth);
+}
+
+function footbridges(buildings, day) {
+  const result = new Map();
+  for (const { first, second, side } of buildingLinks(buildings, day)) {
+    if (!isBuildingStructure(first.type) || joinsWalls(first, second)) continue;
+    const right = side === 'right';
+    const axis = right ? 'y' : 'x', size = right ? 'height' : 'width';
+    const start = Math.max(first[axis], second[axis]);
+    const end = Math.min(first[axis] + buildingSpec(first)[size], second[axis] + buildingSpec(second)[size]);
+    const width = (end - start) * .58;
+    const offset = (start + end - width) / 2;
+    if (!result.has(first)) result.set(first, []);
+    result.get(first).push(right ? [second.x - .18, offset, .36, width] : [offset, second.y - .27, width, .45]);
+  }
+  return result;
 }
 
 function containsPoint(face, point) {
@@ -1100,7 +1116,7 @@ export function makeCampus(canvas, terrainCanvas = null) {
     }
     for (const { owner, kind, x, y, scale, index, angle } of features.sort(buildingOrder)) {
       if (kind === 'bloom') {
-        const height = 9 * scale;
+        const height = 3 + 9 * scale;
         const color = bloomColor(index, seasonAt(day));
         spot(x, y, 3, 7 * scale, '#326047', .72);
         for (let i = 0; i < 6; i++) {
@@ -1112,8 +1128,8 @@ export function makeCampus(canvas, terrainCanvas = null) {
           const a = angle + i * Math.PI / 3;
           spot(x + .06 * scale * Math.cos(a), y + .06 * scale * Math.sin(a), height, 2.6 * scale, color, .8);
         }
-        spot(x, y, height + 1, 1.7 * scale, '#ffbf31', .8);
-        spot(x + .11, y + .07, height - 2, 2 * scale, '#fff1bf', .85);
+        spot(x, y, height + scale, 1.7 * scale, '#ffbf31', .8);
+        spot(x + .11 * scale, y + .07 * scale, height - 2 * scale, 2 * scale, '#fff1bf', .85);
       }
       if (kind === 'island') spot(x, y, 1, 12, '#9da96c', .55);
       if (kind === 'tree' || kind === 'island') tree(x, y, owner.id, scale);
@@ -1423,6 +1439,7 @@ export function makeCampus(canvas, terrainCanvas = null) {
       drawPoly(quad(x + .13, y + .15, spec.width, spec.height), '#50614645');
     }
     if (selection.size) drawSelection(buildings.filter(({ id }) => selection.has(id)));
+    const bridges = footbridges(buildings, state?.day);
     for (const form of buildingForms(buildings, state?.day)) {
       const { building, plan, right, front } = form;
       const spec = buildingSpec(building);
@@ -1448,6 +1465,11 @@ export function makeCampus(canvas, terrainCanvas = null) {
         }
         for (const { points, fill, stroke, thickness } of faces) {
           drawPoly(points, fill, stroke, thickness);
+        }
+        for (const member of form.group) {
+          for (const [x, y, w, h] of bridges.get(member) ?? []) {
+            boxFaces(drawPoly, x, y, w, h, 6, 16, ['#57768a', '#405a6a', '#cac3b4']);
+          }
         }
       }
     }
