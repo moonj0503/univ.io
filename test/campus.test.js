@@ -194,15 +194,28 @@ test('glass keeps a single full-height footprint and grows only after a level co
   }
 });
 
+test('화단은 한 칸 안에 피고 연결된 변의 테두리만 사라진다', () => {
+  const plots = [[0, 0], [1, 0], [1, 1]].map(([x, y], id) => ({ x, y, id, type: 'flowerbed', level: id + 1 }));
+  const { surfaces, features } = landscapePlan(plots);
+  assert.equal(surfaces.filter(p => p.kind === 'rim').length, 8);
+  assert.equal(features.length, 5 + 6 + 7);
+  for (const { x, y, owner, kind } of features) {
+    assert.equal(kind, 'bloom');
+    assert.equal(Math.floor(x), owner.x);
+    assert.equal(Math.floor(y), owner.y);
+  }
+});
+
 test('every landscape level changes its geometry only when the upgrade completes', () => {
   const { map, faces } = recordCampus();
   const draw = (state) => {
     faces.length = 0;
     map.draw(state);
     // Tree crowns and shadows are recorded as single ellipse centers.
-    return faces.filter(({ points }) => points.length >= 3 || state.buildings.some(b => b.type === 'forest'));
+    const hasPlants = state.buildings.some(b => ['forest', 'flowerbed'].includes(b.type));
+    return faces.filter(({ points }) => points.length >= 3 || hasPlants);
   };
-  for (const type of ['lake', 'garden', 'forest', 'plaza']) {
+  for (const type of ['lake', 'garden', 'forest', 'flowerbed', 'plaza']) {
     const state = createGame(['engineering', 'science', 'business'], 42);
     mainBuilding(state).level = 5;
     const { building } = startBuilding(state, type, 4, 2);

@@ -1,6 +1,7 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { facing } from './catalog.js';
-import { landscapePlan } from './landscape.js';
+import { bloomColor, landscapePlan } from './landscape.js';
 import { crossingStripes, roadGate, walkwayPlan } from './walkway.js';
 import { buildingGroups, buildingLinks } from './game.js';
 import { site } from './campus-space.js';
@@ -9,6 +10,41 @@ import { architecture, foliage } from './architecture.js';
 const cube = new T.BoxGeometry();
 const round = new T.CylinderGeometry(0.5, 0.5, 1, 24);
 const ground = new T.MeshLambertMaterial();
+// Two shared meshes per clump keep the foliage fixed while petals take seasonal tints.
+const botanical = new T.MeshLambertMaterial({ vertexColors: true });
+function flowerClump() {
+  const greenery = [], petals = [];
+  function oval(parts, color, x, y, z, w, h, d, tilt = 0, angle = 0) {
+    const geo = new T.IcosahedronGeometry(1, 0).scale(w, h, d)
+      .rotateZ(tilt).rotateY(-angle).translate(x, y, z);
+    const rgb = new T.Color(color);
+    const colors = new T.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3);
+    for (let i = 0; i < colors.count; i++) colors.setXYZ(i, rgb.r, rgb.g, rgb.b);
+    geo.setAttribute('color', colors);
+    parts.push(geo);
+  }
+  oval(greenery, 0x326047, 0, .048, 0, .186, .087, .177);
+  for (let i = 0; i < 9; i++) {
+    const a = i * 2.4;
+    oval(greenery, [0x669c42, 0x448447, 0x92ba4b][i % 3], .102 * Math.cos(a),
+      .078 + .019 * (i % 3), .102 * Math.sin(a), .119, .033, .063, .32 + .15 * (i % 3), a);
+  }
+  function blossom(x, y, z, size, count) {
+    oval(greenery, 0x548539, x, y / 2, z, .014, y * .59, .014);
+    for (let i = 0; i < count; i++) {
+      const a = i * 2 * Math.PI / count;
+      oval(petals, i % 2 ? 0xffe9ef : 0xffffff, x + .059 * size * Math.cos(a),
+        y + .018 * size, z + .059 * size * Math.sin(a),
+        .069 * size, .034 * size, .055 * size, .34, a);
+    }
+    oval(greenery, 0xffb51c, x, y + .033 * size, z, .046 * size, .035 * size, .046 * size);
+  }
+  blossom(-.035, .217, -.025, 1, 7);
+  blossom(.092, .151, .069, .64, 5);
+  oval(greenery, 0xfff1bf, -.11, .155, .089, .034, .049, .034, .35);
+  return [mergeGeometries(greenery), mergeGeometries(petals)];
+}
+const [leaves, blossoms] = flowerClump();
 const haloPlane = new T.PlaneGeometry().rotateX(-Math.PI / 2);
 const glowCanvas = document.createElement('canvas');
 glowCanvas.width = glowCanvas.height = 64;
@@ -83,6 +119,10 @@ export function batch(group) {
       }
   }
   return {
+    flower(x, z, scale, angle, color) {
+      add(leaves, botanical, x, .06, z, scale, scale, scale, 0xffffff, angle);
+      add(blossoms, botanical, x, .06, z, scale, scale, scale, color, angle);
+    },
     box,
     disc,
     model,
@@ -97,7 +137,7 @@ export function batch(group) {
 
 export function buildWorld(group, buildings, day, options, season, focus) {
   const { grid, owns, paving } = options;
-  const { box, disc, model, finish, glow, select } = batch(group);
+  const { box, disc, model, finish, glow, select, flower } = batch(group);
   const lawn = [0x9bbd73, 0x759951, 0xaf9c58, 0xdbe4ed][season];
   const grass = [0x76a556, 0x577735, 0x975928, 0xc5d7df][season];
   const snow = season === 3;
@@ -176,19 +216,29 @@ export function buildWorld(group, buildings, day, options, season, focus) {
   const merged = new Set();
   for (const group of buildingGroups(buildings, day)) {
     const first = group[0];
-    if (group.length < 2 && (first.type !== 'forest' || first.completeDay > day)) continue;
+    if (first.completeDay > day || (group.length < 2 && !['forest', 'flowerbed'].includes(first.type))) continue;
     if (site(first, day).group !== 'landscape') continue;
     for (const b of group) merged.add(b);
     const { surfaces, features } = landscapePlan(group);
-    const colors = { grass, stone: granite, border: 0x988a71, path: 0xe0d7c3,
+    const colors = { grass, stone: granite, soil: 0x68513f, rim: 0xd1b493, border: 0x988a71, path: 0xe0d7c3,
       water: snow ? 0xaccfdf : 0x4d9bb2, deck: 0x95714f };
     for (const { owner, kind, x, y: z, w, h, round } of surfaces) {
       select(owner.id);
-      const top = kind === 'stone' || kind === 'grass' ? .04 : kind === 'deck' ? .085 : .06;
-      (round ? disc : box)(colors[kind], x, top / 2, z, w, top, h);
+      const top = kind === 'stone' || kind === 'grass' ? .04 : kind === 'deck' ? .085 : kind === 'rim' ? .12 : .06;
+      if (kind === 'rim') {
+        box(0x93654e, x, .044, z, w, .088, h);
+        for (let i = 0; i < 4; i++) {
+          const offset = (i - 1.5) / 4;
+          box(i % 2 ? 0xe9c9a1 : 0xf2dbb7, x + (w === 1 ? offset : 0), .104,
+            z + (h === 1 ? offset : 0), w === 1 ? .242 : .09, .04, h === 1 ? .242 : .09);
+        }
+      } else (round ? disc : box)(colors[kind], x, top / 2, z, w, top, h);
     }
-    for (const { owner, kind, x, y: z, scale } of features) {
+    for (const { owner, kind, x, y: z, scale, index, angle } of features) {
       select(owner.id);
+      if (kind === 'bloom') {
+        flower(x, z, scale, angle, bloomColor(index, season));
+      }
       if (kind === 'tree') tree(x, z, scale ?? .88 + .06 * (owner.level ?? 1), .04);
       if (kind === 'flowers') {
         box(0x865e41, x, .09, z, .32, .1, .28);

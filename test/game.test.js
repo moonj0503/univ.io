@@ -1330,6 +1330,24 @@ test('only completed main levels extend the purchasing boundary, independently o
   assert.equal(game.ownsCampusCell(state, -4, 0, 2), false);
 });
 
+test('한 칸 화단의 일괄 건설, 준공 효과, 저장 복귀와 부분 철거', () => {
+  const state = newGame();
+  const sites = [0, 1, 2].map(x => ({ x, y: 0 }));
+  const batch = game.startBatchConstruction(state, 'flowerbed', sites);
+  assert.equal(batch.cost, 300);
+  assert.equal(game.constructionTier(state).count, 1);
+  assert.equal(game.buildingAt(state, 1, 1), undefined);
+  const impact = () => game.studentPreference(state).facilities.find(f => f.type === 'flowerbed').points;
+  assert.equal(impact(), 0);
+  game.advanceDays(state, 15);
+  assert.equal(impact(), 1.85);
+  const saved = game.readSave(JSON.stringify(state));
+  const [first, middle] = batch.buildings;
+  assert.equal(game.buildingGroup(saved, first.id).length, 3);
+  assert.ok(game.demolishBuilding(saved, middle.id).ok);
+  assert.equal(game.buildingGroup(saved, first.id).length, 1);
+});
+
 test('숲은 2×2를 차지하고 준공 후 학생 선호도에 반영된다', () => {
   const state = newGame();
   const points = () => game.studentPreference(state).facilities.find(f => f.type === 'forest').points;

@@ -1,5 +1,16 @@
 import { buildingSpec } from './catalog.js';
 
+const flowerSpots = [[0, 0], [-1, -1], [1, 1], [1, -1], [-1, 1], [0, -1], [0, 1], [-1, 0], [1, 0]];
+const petals = [
+  ['#ff4876', '#fff4d6', '#ff97bd'],
+  ['#f45d49', '#ffcf46', '#ffefe1'],
+  ['#f28c32', '#ffc543', '#b95368'],
+  ['#f8f5ec', '#ce4051', '#e2edf5'],
+];
+export function bloomColor(index, season = 0) {
+  return petals[season][index % 3];
+}
+
 // Leave four small clearings that fill in as the forest matures.
 function forestTrees(owner, features) {
   const level = owner.level ?? 1;
@@ -35,11 +46,22 @@ export function landscapePlan(group) {
     const patch = (kind, x, y, w, h, round = false) => surfaces.push({ owner, kind, x, y, w, h, round });
     const feature = (kind, x, y) => features.push({ owner, kind, x, y });
     const level = owner.level ?? 1;
-    patch(type === 'plaza' ? 'stone' : 'grass', cx, cy, 1, 1);
+    patch(type === 'plaza' ? 'stone' : type === 'flowerbed' ? 'soil' : 'grass', cx, cy, 1, 1);
     const outside = directions.filter(([dx, dy]) => !has(x + dx, y + dy));
     for (const [dx, dy] of outside) {
       edges.push({ x: cx + dx / 2, y: cy + dy / 2, dx, dy });
-      if (!lake) patch('border', cx + dx * .46, cy + dy * .46, dx ? .08 : 1, dy ? .08 : 1);
+      if (!lake) patch(type === 'flowerbed' ? 'rim' : 'border', cx + dx * .46, cy + dy * .46, dx ? .08 : 1, dy ? .08 : 1);
+    }
+    if (type === 'flowerbed') {
+      flowerSpots.slice(0, 4 + level).forEach(([u, v], index) => {
+        const seed = x * 73 + y * 37 + index * 19;
+        const spread = (dx, dy) => has(x + dx, y + dy) ? .326 : .25;
+        features.push({ owner, kind: 'bloom', index: index + Math.abs(x + 2 * y) % 3,
+          x: cx + u * spread(u, 0) + .037 * Math.sin(seed * 3),
+          y: cy + v * spread(0, v) + .037 * Math.cos(seed * 5),
+          scale: index === 0 ? 1.17 : .92 + .105 * Math.sin(seed * 7), angle: seed * 2.4 });
+      });
+      continue;
     }
     if (type === 'forest') continue;
     if (lake) {
@@ -87,6 +109,7 @@ export function landscapePlan(group) {
     features.push({ ...focus, kind: 'fountain' });
   }
   for (const owner of group) {
+    if (type === 'flowerbed') continue;
     if (type === 'forest') {
       forestTrees(owner, features);
       continue;

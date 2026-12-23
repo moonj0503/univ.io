@@ -1,4 +1,5 @@
-import { landscapePlan } from './landscape.js';
+import { bloomColor, landscapePlan } from './landscape.js';
+import { seasonAt } from './campus-space.js';
 import { crossingStripes, roadGate, walkwayPlan, walkwayWidth } from './walkway.js';
 import { buildingSpec, facing, plotPoint, EXTERIORS, FACILITIES, GRID, transportEntrance } from './catalog.js';
 import { buildingExteriorSummary, buildingGroups, isBuildingStructure } from './game.js';
@@ -238,6 +239,7 @@ export function landscapeWalks(buildings, day) {
   for (const group of buildingGroups(buildings, day)) {
     const first = group[0];
     if (first.completeDay > day || FACILITIES[first.type].group !== 'landscape') continue;
+    if (first.type === 'flowerbed') continue;
     if (first.type === 'garden' || first.type === 'plaza') {
       const loop = group.length === 1;
       const points = loop ? courtyardWalk(first) : joinedCourtyardWalk(landscapePlan(group));
@@ -1086,9 +1088,9 @@ export function makeCampus(canvas, terrainCanvas = null) {
     if (level >= 5) landscapeShelter(x + .91, y + .16, 1.18, .47);
   }
 
-  function mergedLandscape(group) {
+  function mergedLandscape(group, day) {
     const { surfaces, features } = landscapePlan(group);
-    const colors = { grass: '#90ad61', stone: '#ddd2b8', border: '#a99978',
+    const colors = { grass: '#90ad61', stone: '#ddd2b8', soil: '#68513f', rim: '#d1b493', border: '#a99978',
       path: '#e0d7c3', water: '#648f8d', deck: '#ae8057' };
     for (const { x, y, w, h, kind, round } of surfaces) {
       const shape = round ? Array.from({ length: 20 }, (_, i) =>
@@ -1096,7 +1098,23 @@ export function makeCampus(canvas, terrainCanvas = null) {
         quad(x - w / 2, y - h / 2, w, h);
       drawPoly(shape, colors[kind], colors[kind], .6);
     }
-    for (const { owner, kind, x, y, scale } of features.sort(buildingOrder)) {
+    for (const { owner, kind, x, y, scale, index, angle } of features.sort(buildingOrder)) {
+      if (kind === 'bloom') {
+        const height = 9 * scale;
+        const color = bloomColor(index, seasonAt(day));
+        spot(x, y, 3, 7 * scale, '#326047', .72);
+        for (let i = 0; i < 6; i++) {
+          const a = angle + i * Math.PI / 3;
+          const dx = Math.cos(a) * scale, dy = Math.sin(a) * scale;
+          spot(x + dx * .1, y + dy * .1, 4, 3 * scale, i % 2 ? '#669c42' : '#92ba4b', .7);
+        }
+        for (let i = 0; i < 6; i++) {
+          const a = angle + i * Math.PI / 3;
+          spot(x + .06 * scale * Math.cos(a), y + .06 * scale * Math.sin(a), height, 2.6 * scale, color, .8);
+        }
+        spot(x, y, height + 1, 1.7 * scale, '#ffbf31', .8);
+        spot(x + .11, y + .07, height - 2, 2 * scale, '#fff1bf', .85);
+      }
       if (kind === 'island') spot(x, y, 1, 12, '#9da96c', .55);
       if (kind === 'tree' || kind === 'island') tree(x, y, owner.id, scale);
       if (kind === 'fountain') landscapeFountain(x, y, .76);
@@ -1409,7 +1427,7 @@ export function makeCampus(canvas, terrainCanvas = null) {
       const { building, plan, right, front } = form;
       const spec = buildingSpec(building);
       if (building.completeDay > state.day) construction(building, spec);
-      else if (!plan && (form.group.length > 1 || building.type === 'forest')) mergedLandscape(form.group);
+      else if (!plan && (form.group.length > 1 || ['forest', 'flowerbed'].includes(building.type))) mergedLandscape(form.group, state.day);
       else if (!plan) {
         rotatedPlot = building.rotation ? building : null;
         landscaping(building, FACILITIES[building.type]);
