@@ -1111,7 +1111,7 @@ export function investmentEffects(state, c, activity = partnershipActivity(state
     study: room * .2 * Math.min(1, study / 95),
     facilities: room * .15 * Math.min(1, labs / 3),
     partnership: room * .15 * activity,
-    reputation: room * .1 * Math.min(1, (UNIVERSITY_COUNT - currentRank(state)) / (UNIVERSITY_COUNT - 3)),
+    reputation: room * .1 * Math.min(1, (universityCount(state) - currentRank(state)) / (universityCount(state) - 3)),
   };
   const researchCost = round(c.research * count / 100);
   const papers = count ? (1 + Math.min(6, labs) * 1.5 + 2.5 * Math.sqrt(researchCost) + 4 * strength * track.papers)
@@ -1281,7 +1281,7 @@ function admit(state) {
   const outlook = admissionOutlook(state);
   let remaining = outlook.available;
   let remainingQuotas = outlook.planned;
-  const reputation = (UNIVERSITY_COUNT - currentRank(state)) / (UNIVERSITY_COUNT - 1);
+  const reputation = (universityCount(state) - currentRank(state)) / (universityCount(state) - 1);
   const quality = educationScore(state);
   const preferences = state.colleges.map((college) => studentPreference(state, college));
   const rows = state.colleges.map((college, index) => {
@@ -1347,7 +1347,7 @@ function rivalInvestments(state) {
   const last = state.reports.at(-1);
   const active = (last?.investments ?? []).filter(project => state.campaignYear < project.end);
   if (!last || nextRandom(state, 'rivalRng') >= rules(state).investmentChance) return active;
-  const candidates = last.rankings.filter(entry => entry.rank > 25 && entry.id !== 'player' &&
+  const candidates = last.rankings.filter(entry => entry.rank > 25 && entry.id.startsWith('rival-') &&
     !active.some(project => project.id === entry.id));
   if (!candidates.length) return active;
   const winner = candidates[Math.floor(nextRandom(state, 'rivalRng') * candidates.length)];
@@ -1425,13 +1425,17 @@ export function worldRankingRows(state) {
     change: prior.has(entry.id) ? prior.get(entry.id) - entry.rank : null }));
 }
 
+export function universityCount(state) {
+  return state.universityCount ?? UNIVERSITY_COUNT;
+}
+
 export function currentRank(state) {
-  return state.reports.at(-1)?.rank ?? UNIVERSITY_COUNT;
+  return state.reports.at(-1)?.rank ?? universityCount(state);
 }
 
 export function rankingRows(state) {
   const rankings = state.reports.at(-1)?.rankings ?? universityRankings(0, 0, rules(state));
-  return rankings.filter((entry) => entry.rank <= 9 || entry.id === 'player');
+  return state.universityCount ? (state.reports.length ? rankings : []) : rankings.filter((entry) => entry.rank <= 9 || entry.id === 'player');
 }
 
 export function campaignAssessment(reports) {
@@ -1485,23 +1489,50 @@ function annualReview(state) {
     employment: graduates ? Math.min(99, Math.round(employed / graduates * 100)) : 0,
   };
   const score = round(sum(Object.values(scores)) / 3);
-  const investments = rivalInvestments(state);
-  const rankings = universityRankings(score, state.campaignYear, rules(state), investments);
-  const rank = rankings.find((entry) => entry.id === 'player').rank;
   const balance = round(state.current.revenue - state.current.spending);
-  state.reports.push({ year: state.campaignYear, scores, score, rank, rankings, investments, graduates, employed, withdrawals, publications, researchAverage,
+  const report = { year: state.campaignYear, scores, score, graduates, employed, withdrawals, publications, researchAverage,
     achievement: graduates ? round(sum(state.colleges.map((college) => college.graduateAchievement * college.graduated)) /
       graduates) : null,
     balance, cash: state.cash, debt: state.debt, accounts: { ...state.current },
     colleges: collegeResults,
+  };
+  if (state.universityCount) {
+    state.pendingReport = report;
+    return;
+  }
+  const investments = rivalInvestments(state);
+  finishReport(state, report, universityRankings(score, state.campaignYear, rules(state), investments), investments);
+}
+
+// All campuses finish February before any campus can admit the next class.
+export function finishLeagueYear(players) {
+  const first = players[0].state;
+  const investments = rivalInvestments(first);
+  const rivals = universityRankings(0, first.campaignYear, rules(first), investments).filter(e => e.id !== 'player');
+  const entries = players.map(({ id, name, state }) => ({ id, name, score: state.pendingReport.score }));
+  const rows = [...entries, ...rivals].sort((a,b) => b.score - a.score || a.id.localeCompare(b.id));
+  let rank = 1;
+  rows.forEach((row,i) => {
+    if (i && row.score !== rows[i-1].score) rank = i + 1;
+    row.rank = rank;
   });
+  for (const { id, state } of players) {
+    state.rivalRng = first.rivalRng;
+    finishReport(state, state.pendingReport, rows.map(e => e.id === id ? { ...e, id: 'player' } : e), investments);
+    delete state.pendingReport;
+  }
+}
+
+function finishReport(state, report, rankings, investments) {
+  const rank = rankings.find(e => e.id === 'player').rank;
+  state.reports.push({ ...report, rank, rankings, investments });
   notify(state, 'report', state.campaignYear + '년차 대학평가', '종합 ' + rank + '위 · 연례 결산을 확인해 주세요.');
   if (rank === 1 && worldRankingProgress(state).unlockedYear === state.campaignYear) {
     notify(state, 'report', '세계 대학평가 해금', '국내 ' + SETTINGS.worldUnlockYears +
       '년 연속 1위를 달성했습니다. 대학평가에서 세계 순위를 확인하세요.');
   }
   for (const college of state.colleges) college.annualPublications = 0;
-  if (state.campaignYear === SETTINGS.campaignYears) state.reviewPending = true;
+  if (!state.universityCount && state.campaignYear === SETTINGS.campaignYears) state.reviewPending = true;
 }
 
 export function advanceDays(state, count) {

@@ -462,3 +462,25 @@ dialog::backdrop { background: #30241d80; }
 #campus-map[data-renderer="3d"] { cursor:crosshair; }
 #campus-map[data-renderer="3d"].is-panning { cursor:grabbing; }
 .siting #campus-map[data-renderer="3d"] { cursor:crosshair; }
+
+#multiplayer { padding: 8px 13px; border-radius: 22px; background: #ffd5a8; color: #472c1e; border: 0; font-size: .82rem; font-weight: 800; }
+#multiplayer:hover { background: #ffe6cd; }
+.online :is(.speeds,#new-game,#save-status), .visiting :is(.navigation,.map-actions,.top-metrics), .finished .map-actions { display: none; }
+#league { width: min(560px,94vw); padding: clamp(16px,4vw,28px); font-size: .92rem; }
+#league h2 { font-size: 1.48rem; letter-spacing: -.04em; margin-top: 4px; overflow-wrap: anywhere; }
+#league small { color: var(--brick); font-weight: 750; letter-spacing: .04em; }
+#league p { color: var(--muted); font-size: .84rem; line-height: 1.65; }
+#league .mp-error:not(:empty) { color: var(--brick); margin-top: 12px; font-weight: 700; }
+.league-head,.mp-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.league-head { border-bottom: 2px solid var(--espresso); padding-bottom: 16px; margin-bottom: 18px; }
+.mp-line { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--edge); overflow-wrap: anywhere; }
+#league label { display: grid; gap: 6px; font-weight: 700; font-size: .83rem; }
+#league input:not([type=checkbox]), #league select { min-width: 0; border: 1px solid #c8b8a7; border-radius: 8px; background: white; padding: 10px; font: inherit; color: inherit; }
+#mp-code { flex: 1 1 140px; text-transform: uppercase; }
+.mp-fields, .mp-colleges { margin: 14px 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); }
+#league .mp-colleges label { display: flex; padding: 8px; align-items: center; cursor: pointer; border-radius: 6px; background: var(--sand); }
+#league .mp-colleges label:has(:checked) { background: #f4d6c5; color: var(--brick-deep); }
+#league input { accent-color: var(--brick); }
+#mp-time,#mp-rooms { margin: 14px 0; }
+#league [data-mp=resume] { margin-top: 12px; width: 100%; }
+@media(max-width:640px) { .brand:has(#multiplayer:not([hidden])) strong { display:none; } #league .mp-colleges { grid-template-columns: 1fr 1fr; } }

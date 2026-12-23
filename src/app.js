@@ -1,5 +1,13 @@
 import { ADMISSION_PREFERENCE, buildingSpec, DIFFICULTIES, TRACKS, CAMPUS_EXPANSION, COLLEGES, DEFAULT_EXTERIOR, EXTERIOR_COMBO_POINTS, EXTERIORS, FACILITIES, FACILITY_GROUPS, LIBRARY_EFFECT, PAVING, SATISFACTION, SECOND_CAMPUS_LEVEL, SETTINGS, transportEntrance, UNIVERSITY_COUNT, VENTURES } from './catalog.js';
-import * as game from './game.js';
+import * as engine from './game.js';
+import { commands } from './league.js';
+import { multiplayer } from './multiplayer.js';
+
+let league, visitor, match;
+const game = { ...engine };
+for (const op of commands) {
+  game[op] = (s,...args) => league?.playing ? league.action(op,s,args) : engine[op](s,...args);
+}
 import { createSound } from './sound.js';
 import { createMusic } from './music.js';
 import { campusNightLevel, campusSunsetLevel, campusWalks, intercampusShuttlePosition, landscapeWalks, makeCampus, shuttleLeg, studentDistribution, studentPositions, vehiclePositions, vehicleRoutes, zoomPan } from './campus.js';
@@ -170,7 +178,7 @@ function load() {
 }
 
 function save(automatic = false) {
-  if (!state) return;
+  if (!state || league?.active) return;
   try {
     localStorage.setItem(saveKey, JSON.stringify(state));
     const status = $('#save-status');
@@ -199,6 +207,7 @@ function toast(message) {
 }
 
 function setSpeed(value) {
+  if (league?.active) return;
   advanceGameClock(performance.now());
   speed = state?.reviewPending ? 0 : value;
   renderHeader();
@@ -252,7 +261,8 @@ function openInbox() {
 
 function renderHeader() {
   renderInbox();
-  $('#year').textContent = DIFFICULTIES[state?.difficulty ?? difficulty].name + ' · ' + (state?.campaignYear ? '운영 ' + state.campaignYear + '년차' : '개교 준비');
+  $('#year').textContent = match ? (match.done ? '경기 종료' : (state.campaignYear || 0) + ' / ' + match.years + '년차') :
+    DIFFICULTIES[state?.difficulty ?? difficulty].name + ' · ' + (state?.campaignYear ? '운영 ' + state.campaignYear + '년차' : '개교 준비');
   $('#date').textContent = calendar(state?.day ?? 0);
   $('#cash').textContent = money(state?.cash ?? DIFFICULTIES[difficulty].cash);
   $('#cash').classList.toggle('cash-warning', (state?.cash ?? 0) < 0);
@@ -721,7 +731,7 @@ function drawMap() {
   const buildings = game.campusBuildings(state, activeCampus);
   const groups = game.buildingGroups(buildings, state?.day);
   const selection = groups.find((group) => group.some(({ id }) => id === selected));
-  const students = state ? game.enrollment(state) : 0;
+  const students = visitor?.students ?? (state ? game.enrollment(state) : 0);
   const maps = [routesForCampus(1), routesForCampus(2)];
   const shuttles = (state?.shuttleRoutes ?? []).flatMap(({ first, second }) => {
     const firstLeg = maps[0].shuttleLegs.get(first), secondLeg = maps[1].shuttleLegs.get(second);
@@ -822,7 +832,11 @@ function drawParcelMarkers(parcels) {
 function renderCampus() {
   const group = game.buildingGroup(state, selected);
   const [building] = group;
-  const markup = placement ? placementPanel() : !state ? kickoffPanel() : pavingEdit ? pavingPanel() : expansion ? expansionPanel() : buildMenu ? facilityMenu() :
+  const markup = visitor ? panelHead(html(visitor.name), '방문 중 · 읽기 전용', '상대 캠퍼스') +
+    line('국내 순위', visitor.rank ? visitor.rank+'위' : '평가 전') + line('종합점수', visitor.score ?? '—') +
+    line('재학생',people(visitor.students)) + line('예상 교수 수',people(visitor.professors)) +
+    '<p class="notice">재학생 20명당 교수 1명으로 추정합니다.</p>' :
+    placement ? placementPanel() : !state ? kickoffPanel() : pavingEdit ? pavingPanel() : expansion ? expansionPanel() : buildMenu ? facilityMenu() :
     group.length > 1 ? buildingGroupPanel(group) : building ? buildingPanel(building) : overviewPanel();
   updateMarkup(inspector, markup);
   if (!state && !placement) {
@@ -1061,7 +1075,7 @@ function worldRankingsPage(last, unlockedYear) {
     points(SETTINGS.worldBaseReputation) + '으로 시작합니다. 해금 후 국내 1·2·3위를 기록하면 다음 평가부터 각각 ' +
     SETTINGS.worldPodiumPoints.map(points).join('·') + '을 더합니다. 직전 ' + SETTINGS.worldHistoryYears +
     '년의 실적만 반영합니다.</p></div>' +
-    '<div class="panel-heading"><h2>세계 순위표</h2><p>입시와 100년 목표는 국내 순위를 기준으로 합니다.</p></div>' +
+    '<div class="panel-heading"><h2>세계 순위표</h2><p>' + (match ? '경기 승패는 플레이어 순위로 결정합니다.' : '입시와 100년 목표는 국내 순위를 기준으로 합니다.') + '</p></div>' +
     table(['#순위', '대학', '#종합 점수', '#변동'], entries.map(entry =>
       row([number(entry.rank + '위'), html(entry.name) + '<small>' + html(entry.country) + '</small>',
         number(decimal.format(entry.score) + '점'), number(entry.change === null ? '—' : movement(entry.change))],
@@ -1084,16 +1098,17 @@ function rankingsPage() {
   const rankChange = !previous ? '첫 평가' : delta === 0 ? '전년과 동일' : Math.abs(delta) + '계단 ' + (delta > 0 ? '상승' : '하락');
   const topYears = state.reports.filter((report) => report.year > SETTINGS.campaignYears - SETTINGS.rankWindow &&
     report.year <= SETTINGS.campaignYears && report.rank <= SETTINGS.targetRank).length;
-  return title('대학평가', '우리 대학을 포함한 국내 ' + UNIVERSITY_COUNT + '개 대학을 교육·연구·취업 성과로 평가합니다.',
+  return title('대학평가', '우리 대학을 포함한 국내 ' + game.universityCount(state) + '개 대학을 교육·연구·취업 성과로 평가합니다.',
     state.reviewPending ? btn(SETTINGS.campaignYears + '년차 성적표', 'review', '', 'primary') : '') +
     '<div class="world-access">' + world + '</div>' +
     '<p class="notice">연구 점수는 최근 최대 ' + SETTINGS.researchWindow + '년의 연평균 논문 수를 기준으로 합니다. ' +
     '기본 ' + points(SETTINGS.researchBase) + '에 1건당 ' + points(SETTINGS.researchPointsPerPaper) +
     '을 더합니다. 핵심 시설이 노후하면 교육 점수가 낮아집니다.</p>' +
+    (match ? '<p class="notice">'+match.years+'년차 최종 종합점수로 승부합니다. 동점이면 순자금을 비교합니다.</p>' :
     '<p class="notice">' + SETTINGS.campaignYears + '년차 목표 · 종합 ' + SETTINGS.targetRank +
     '위 이내 · 교육·연구·취업 각 ' + SETTINGS.targetScore + '점 이상 · 마지막 ' + SETTINGS.profitYears +
     '년 연속 운영 흑자 · 91~100년차 중 ' + SETTINGS.topRankYears + '년 이상 상위 ' + SETTINGS.targetRank +
-    '위 (' + topYears + ' / ' + SETTINGS.topRankYears + '년)</p>' +
+    '위 (' + topYears + ' / ' + SETTINGS.topRankYears + '년)</p>') +
     (!last ? '<div class="panel-heading"><h2>시작 순위 ' + game.currentRank(state) +
       '위</h2><p>운영 1년차 2월 결산에서 첫 평가 점수가 발표됩니다.</p></div>' :
       cards([['교육', last.scores.education + '점'], ['연구', last.scores.research + '점'],
@@ -1490,6 +1505,9 @@ function resetCampusView(campus) {
 }
 
 function handleAction(action, id) {
+  if (league?.active && action === 'new-game') return;
+  if (visitor && action !== 'switch-campus') return;
+  if (league?.placing && action === 'cancel-build') return league.back();
   switch (action) {
     case 'difficulty':
       if (!state || state.migration) difficulty = id;
@@ -1509,6 +1527,7 @@ function handleAction(action, id) {
       return;
     case 'begin':
       if (state || choosing.size !== 3 || !placement?.point || !assessSite(placement.point).ok) return;
+      if (league?.placing) return league.back({ ...placement.point, rotation: placement.rotation });
       state = game.createGame([...choosing], undefined, { ...placement.point, rotation: placement.rotation }, difficulty);
       sound.play('admission');
       elapsed = 0;
@@ -1913,6 +1932,7 @@ canvas.addEventListener('keydown', (event) => {
 });
 
 function pendingGameTime(now) {
+  if (league?.active) return 0;
   if (!state || !speed || state.reviewPending || dialog.open || document.hidden) return 0;
   return Math.max(0, Math.min(400, now - lastGameTick)) * speed;
 }
@@ -1931,6 +1951,45 @@ function advanceGameClock(now) {
 
 new ResizeObserver(drawMap).observe(canvas);
 setInterval(() => advanceGameClock(performance.now()), 80);
+
+league = multiplayer({
+  toast,
+  pause() { setSpeed(0); },
+  begin(room) {
+    state = previousGame = null;
+    currentTab = 'campus';
+    difficulty = room.difficulty;
+    choosing = new Set(room.colleges);
+    resetCampusView(1);
+    handleAction('place-main');
+  },
+  cancel() {
+    state = load();
+    choosing.clear();
+    resetCampusView(1);
+    currentTab = 'campus';
+    render();
+  },
+  update(data, guest) {
+    if (!match || visitor?.id !== guest?.id || (data.done && !match.done)) {
+      dialog.close();
+      currentTab = 'campus';
+      resetCampusView(1);
+      walkCache.clear();
+    }
+    match = data;
+    visitor = guest;
+    const oldNews = state?.news[0];
+    state = guest ? { ...data.state, ...data.visit } : data.state;
+    if (oldNews && oldNews.day === state.news[0]?.day && oldNews.title === state.news[0].title) lastNews = state.news[0];
+    speed = data.done ? 0 : data.speed;
+    document.body.classList.add('online');
+    document.body.classList.toggle('visiting',!!guest);
+    document.body.classList.toggle('finished',!!data.done);
+    render();
+    syncMusic();
+  },
+});
 
 render();
 if (state?.migration) migrationDialog();

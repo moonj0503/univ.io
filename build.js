@@ -3,6 +3,8 @@ import { copyFile, mkdir } from 'node:fs/promises';
 
 await mkdir('dist', { recursive: true });
 await build({
+  define: { 'import.meta.leagueUrl': JSON.stringify(process.env.LEAGUE_URL ??
+    'https://univ-io-league.capable-almanac-101.workers.dev') },
   entryPoints: ['src/app.js'],
   outbase: '.',
   outdir: 'dist',
