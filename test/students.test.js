@@ -32,6 +32,36 @@ test('준공된 조경에서만 산책하며 연결된 호수의 수면을 가�
   }
 });
 
+test('정원 중앙을 지나고 분수가 생기면 안쪽 산책로를 따라 돌아간다', () => {
+  for (const type of ['garden', 'plaza']) for (const rotation of [0, 1, 2, 3]) {
+    for (const level of [1, 3, 5]) {
+      const b = { ...lake, type, rotation, level };
+      const paths = campus.landscapeWalks([b], 5);
+      const cx = b.x + (type === 'plaza' && !(rotation % 2) ? 1.5 : 1);
+      const cy = b.y + (type === 'plaza' && rotation % 2 ? 1.5 : 1);
+      let nearest = Infinity;
+      for (let t = 0; t < 20000; t += 30) {
+        const [p] = campus.studentPositions(paths, 1, t);
+        nearest = Math.min(nearest, Math.hypot(p.x - cx, p.y - cy));
+      }
+      if (type === 'garden' && level === 1) assert.ok(nearest < .02);
+      else assert.ok(nearest > .44 && nearest < .55);
+    }
+  }
+});
+
+test('엇갈린 정원과 광장의 좁은 연결부를 통과한다', () => {
+  for (const type of ['garden', 'plaza']) for (const level of [1, 3, 5]) {
+    const width = type === 'garden' ? 2 : 3;
+    const first = { ...lake, type, level };
+    const second = { ...first, id: 4, x: first.x + width, y: first.y + 1 };
+    const [path] = campus.landscapeWalks([first, second], 5);
+    assert.ok(path.segments.some(s => s.a.x < second.x));
+    assert.ok(path.segments.some(s => s.a.x > second.x));
+    assert.ok(path.segments.some(s => s.a.x === second.x && s.a.y === second.y + .5));
+  }
+});
+
 test('캠퍼스 경계에서 퇴장하고 빈 시간 후 다른 차종이 반대 차선으로 진입한다', () => {
   const paving = [-2,-1,0,1].map(x => ({ x, y: 0, road: true }));
   const routes = campus.vehicleRoutes(paving, [], 0, (x,y) => x >= -2 && x < 2 && y >= 0 && y < 5);

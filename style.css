@@ -116,8 +116,8 @@ strong, .number { font-variant-numeric: tabular-nums; }
 .map-actions { left: 18px; }
 .map-tools { right: 18px; gap: 1px; border-radius: 8px; overflow: hidden; background: #e0d2bd; border: 1px solid #ede1c9; }
 .map-tools button { min-width: 33px; min-height: 36px; border: 0; background: var(--paper); color: var(--espresso); font-weight: 700; }
-#day-night { padding: 0 8px; font-size: .73rem; }
-#day-night[aria-pressed="true"] { background: var(--espresso); color: var(--paper); }
+:is(#day-night, #marker-toggle) { padding: 0 8px; font-size: .73rem; }
+:is(#day-night, #marker-toggle)[aria-pressed="true"] { background: var(--espresso); color: var(--paper); }
 .map-footnote {
   position: absolute; bottom: 75px; left: 18px; max-width: min(365px, 80%);
   padding: 8px 11px; background: #30241de8; color: var(--paper); border-radius: 6px;
@@ -422,7 +422,7 @@ dialog::backdrop { background: #30241d80; }
   .map-tools { top: 16px; right: 12px; bottom: auto; }
   .map-heading { left: 12px; top: 16px; }
 }
-@media (min-width: 691px) and (max-width: 800px) {
+@media (min-width: 691px) and (max-width: 880px) {
   .map-tools { flex-direction: column; }
   .map-heading { max-width: calc(100% - 92px); }
 }

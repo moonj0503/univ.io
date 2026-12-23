@@ -175,14 +175,77 @@ export function campusWalks({ left = 0, top = 0, width, height }, owns, building
   return walks;
 }
 
-// Follow the outside of joined plots, including inside corners. The narrow lake
-// margin stays on the bank even where two plots share a continuous water surface.
+// Local coordinates keep the walking lanes aligned with a rotated plot.
+function courtyardWalk(building) {
+  const garden = building.type === 'garden';
+  const fountain = !garden || building.level >= 3;
+  const reach = garden ? .86 : .81;
+  const points = fountain
+    ? [[-reach, 0], [-.55, 0], [-.42, -.32], [-.21, -.5], [0, -.54],
+      [.21, -.5], [.42, -.32], [.55, 0], [reach, 0], [reach, -.16], [.57, -.16],
+      [.48, .12], [.26, .44], [0, .54], [-.26, .44], [-.48, .12], [-.57, -.16], [-reach, -.16]]
+    : [[0, -.87], [0, .87], [-.87, .87], [-.87, 0], [.87, 0], [.87, -.87]];
+  return points.map(([x, y]) => plotPoint(building, x, y));
+}
+
+// Route through the interior of connected plots. Restrict the search to the
+// actual footprint so a staggered joint never cuts across an unowned corner.
+function joinedCourtyardWalk({ surfaces, features, edges }) {
+  const cells = new Map();
+  for (const s of surfaces) {
+    if (s.kind !== 'grass' && s.kind !== 'stone') continue;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      const point = { x: s.x * 4 + i, y: s.y * 4 + j };
+      cells.set(cellKey(point), point);
+    }
+  }
+  for (const { x, y, kind } of features) {
+    const radius = kind === 'fountain' ? .51 : kind === 'shelter' ? .42 : kind === 'bench' ? .32 : .2;
+    for (let i = Math.ceil((x - radius) * 4); i <= (x + radius) * 4; i++)
+      for (let j = Math.ceil((y - radius) * 4); j <= (y + radius) * 4; j++)
+        if (kind === 'bench' ? Math.abs(j / 4 - y) < .16 :
+            kind === 'shelter' ? Math.abs(j / 4 - y) < .25 :
+            Math.hypot(i / 4 - x, j / 4 - y) <= radius) cells.delete(i + ',' + j);
+  }
+  const rim = new Set();
+  for (const { x, y, dx, dy } of edges) {
+    for (let i = -2; i <= 2; i++) {
+      const u = x * 4 + dy * i, v = y * 4 + dx * i;
+      cells.delete(u + ',' + v);
+      rim.add((u - dx) + ',' + (v - dy));
+    }
+  }
+  const neighbors = key => {
+    const { x, y } = cells.get(key);
+    return adjacentCells(x, y).map(cellKey).filter(k => cells.has(k));
+  };
+  const pending = new Set(cells.keys());
+  let largest = [];
+  for (const start of pending) {
+    const { visited } = exploreCells(start, neighbors, () => 1);
+    for (const { cell } of visited) pending.delete(cell);
+    if (visited.length > largest.length) largest = visited;
+  }
+  if (!largest.length) return [];
+  const far = largest.at(-1).cell;
+  const { previous, visited } = exploreCells(far, neighbors, key => rim.has(key) ? 4 : 1);
+  return traceCells(previous, visited.at(-1).cell)
+    .map(key => ({ x: cells.get(key).x / 4, y: cells.get(key).y / 4 }));
+}
+
 export function landscapeWalks(buildings, day) {
   const routes = [];
   for (const group of buildingGroups(buildings, day)) {
     const first = group[0];
     if (first.completeDay > day || FACILITIES[first.type].group !== 'landscape') continue;
-    const inset = first.type === 'forest' ? .5 : first.type === 'lake' ? .085 : .12;
+    if (first.type === 'garden' || first.type === 'plaza') {
+      const loop = group.length === 1;
+      const points = loop ? courtyardWalk(first) : joinedCourtyardWalk(landscapePlan(group));
+      if (loop) points.push(points[0]);
+      if (points.length > 1) routes.push({ ...studentRoute([], points), loop, strolling: true });
+      continue;
+    }
+    const inset = first.type === 'forest' ? .5 : .085;
     const { edges } = landscapePlan(group);
     const start = e => ({ x: e.x + e.dy / 2, y: e.y - e.dx / 2 });
     const end = e => ({ x: e.x - e.dy / 2, y: e.y + e.dx / 2 });
@@ -445,9 +508,9 @@ export function studentPositions(walks, count, elapsed) {
   if (!walks.length) return [];
   const visible = [];
   for (let id = 0; id < count; id++) {
-    const { segments, length, initial = 0, startDoor, endDoor, loop } = walks[id % walks.length];
+    const { segments, length, initial = 0, startDoor, endDoor, loop, strolling = !!loop } = walks[id % walks.length];
     if (!length) continue;
-    const pace = loop ? walkSpeed * (.54 + .05 * (id % 4)) : walkSpeed;
+    const pace = strolling ? walkSpeed * (.54 + .05 * (id % 4)) : walkSpeed;
     const travel = length / pace;
     const stay = 1600 + id % 5 * 300;
     const back = travel + (endDoor ? stay : 0);
@@ -465,7 +528,7 @@ export function studentPositions(walks, count, elapsed) {
     const gap = door ? (x - door.x) * (door.dx ?? 0) + (y - door.y) * (door.dy ?? 1) : Infinity;
     if (gap <= .03) continue;
     const opacity = Math.min(1, (gap - .03) / .1);
-    visible.push({ id, x, y, door, opacity, strolling: !!loop,
+    visible.push({ id, x, y, door, opacity, strolling,
       direction: Math.sign(dx - dy) * (forward ? 1 : -1), stride: (elapsed / 110 + id) % (Math.PI * 2) });
   }
   return visible;
@@ -1099,12 +1162,13 @@ export function makeCampus(canvas, terrainCanvas = null) {
       if (level >= 5) landscapeShelter(x + 2.00, y + 1.08, .48, .53);
       return;
     }
-    for (const dx of [.20, 1.13]) {
-      for (const dy of [.20, 1.13]) {
-        if (level >= 2) block(x + dx, y + dy, .66, .66, 4, ['#9b8a71', '#83725d', '#80965b']);
-        else drawPoly(quad(x + dx, y + dy, .66, .66), '#80965b', '#67794f');
+    const bed = level >= 3 ? .37 : .66;
+    for (const dx of [.20, 1.8 - bed]) {
+      for (const dy of [.20, 1.8 - bed]) {
+        if (level >= 2) block(x + dx, y + dy, bed, bed, 4, ['#9b8a71', '#83725d', '#80965b']);
+        else drawPoly(quad(x + dx, y + dy, bed, bed), '#80965b', '#67794f');
         for (let i = 0; i < 4; i++) {
-          spot(x + dx + .10 + random(i * 3) * .44, y + dy + .10 + random(i * 3 + 1) * .43, level >= 2 ? 6 : 2,
+          spot(x + dx + .08 + random(i * 3) * (bed - .16), y + dy + .08 + random(i * 3 + 1) * (bed - .16), level >= 2 ? 6 : 2,
             2.1, ['#e9c77f', '#c68177', '#e7d7a0'][i % 3], .72);
         }
       }

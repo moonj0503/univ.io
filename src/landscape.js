@@ -29,17 +29,12 @@ export function landscapePlan(group) {
   const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const centerX = group.reduce((sum, b) => sum + b.x + buildingSpec(b).width / 2, 0) / group.length;
   const centerY = group.reduce((sum, b) => sum + b.y + buildingSpec(b).height / 2, 0) / group.length;
-  let focus, nearest = Infinity;
+  let focus;
   for (const { x, y, owner } of cells.values()) {
     const cx = x + .5, cy = y + .5;
     const patch = (kind, x, y, w, h, round = false) => surfaces.push({ owner, kind, x, y, w, h, round });
     const feature = (kind, x, y) => features.push({ owner, kind, x, y });
     const level = owner.level ?? 1;
-    const distance = Math.hypot(cx - centerX, cy - centerY);
-    if (distance < nearest) {
-      nearest = distance;
-      focus = { owner, x: cx, y: cy };
-    }
     patch(type === 'plaza' ? 'stone' : 'grass', cx, cy, 1, 1);
     const outside = directions.filter(([dx, dy]) => !has(x + dx, y + dy));
     for (const [dx, dy] of outside) {
@@ -78,11 +73,19 @@ export function landscapePlan(group) {
     }
   }
   // Center the fountain on a joint only if all four supporting cells exist.
-  const mx = Math.round(centerX), my = Math.round(centerY);
-  if (has(mx, my) && has(mx - 1, my) && has(mx, my - 1) && has(mx - 1, my - 1))
-    focus = { owner: cells.get(mx + ',' + my).owner, x: mx, y: my };
-  if (type === 'plaza' || (garden && group.some(b => b.level >= 3)))
+  if (type === 'plaza' || (garden && group.some(b => b.level >= 3))) {
+    // Keep one-cell connections open even if the group's center is in the neck.
+    let best = Infinity;
+    for (const { owner, x, y } of cells.values()) {
+      if (!has(x - 1, y) || !has(x, y - 1) || !has(x - 1, y - 1)) continue;
+      const distance = Math.hypot(x - centerX, y - centerY);
+      if (distance < best) {
+        best = distance;
+        focus = { owner, x, y };
+      }
+    }
     features.push({ ...focus, kind: 'fountain' });
+  }
   for (const owner of group) {
     if (type === 'forest') {
       forestTrees(owner, features);
@@ -92,8 +95,9 @@ export function landscapePlan(group) {
     const x = owner.x + width / 2, y = owner.y + height / 2;
     const level = owner.level ?? 1;
     if (lake && level >= 3) features.push({ owner, kind: 'island', x, y });
-    if (level >= 4) features.push({ owner, kind: 'bench', x, y: y + .45 });
-    if (level >= 5) features.push({ owner, kind: 'shelter', x, y: y - .45 });
+    const offset = focus && focus.x === x && focus.y === y ? .72 : .45;
+    if (level >= 4) features.push({ owner, kind: 'bench', x, y: y + offset });
+    if (level >= 5) features.push({ owner, kind: 'shelter', x, y: y - offset });
   }
   return { surfaces, features, edges };
 }

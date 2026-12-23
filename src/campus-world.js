@@ -245,11 +245,14 @@ export function buildWorld(group, buildings, day, options, season, focus) {
         }
       } else {
         box(0xe0d7c3, x, 0.052, z, 0.32, 0.022, d);
+        if (!plaza) box(0xe0d7c3, x, .052, z, w - .12, .024, .36);
+        if (plaza || level >= 3) disc(0xe6d9bc, x, .057, z, 1.25, .02);
         if (!plaza || level >= 2)
           for (const j of [-1, 1]) {
-            box(0x887056, x + j * w * 0.28, 0.08, z + 0.37, 0.43, 0.1, 0.3);
+            const bedX = x + j * w * (plaza ? .28 : .37);
+            box(0x887056, bedX, 0.08, z + 0.39, 0.43, 0.1, 0.3);
             for (let i = -1; i <= 1; i++)
-              disc(snow ? 0xffffff : 0xe88472, x + j * w * 0.28 + i * 0.12, 0.16, z + 0.37, 0.11, 0.1);
+              disc(snow ? 0xffffff : 0xe88472, bedX + i * .12, 0.16, z + 0.39, 0.11, 0.1);
           }
         if (plaza || level >= 3) {
           disc(0x998e82, x, 0.108, z, 0.8, 0.1);

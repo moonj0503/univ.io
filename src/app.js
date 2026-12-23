@@ -32,6 +32,8 @@ const dialog = $('#dialog');
 const saveKey = 'univ-io-v1';
 const lightingKey = 'univ-io-day-night';
 const lightingButton = $('#day-night');
+const markerKey = 'univ-io-building-labels';
+const markerButton = $('#marker-toggle');
 const soundButton = $('#sound');
 const sound = createSound(window.AudioContext ?? window.webkitAudioContext);
 const soundKey = 'univ-io-sound';
@@ -133,14 +135,27 @@ let dialogSubmit = null;
 const walkCache = new Map();
 let mapScene = null;
 let walkTime = 0;
-let lightingEnabled = loadLighting();
+let lightingEnabled = loadToggle(lightingKey);
+let markersEnabled = loadToggle(markerKey);
+function showMarkerSetting() {
+  $('#markers').hidden = !markersEnabled;
+  markerButton.setAttribute('aria-pressed', String(markersEnabled));
+  markerButton.title = markersEnabled ? '건물 이름표 숨기기' : '건물 이름표 표시하기';
+}
+showMarkerSetting();
+markerButton.addEventListener('click', () => {
+  markersEnabled = !markersEnabled;
+  showMarkerSetting();
+  try { localStorage.setItem(markerKey, markersEnabled ? 'on' : 'off'); } catch {}
+  drawMap();
+});
 let paintedLighting = { night: 0, sunset: 0 };
 let campusFrame = null;
 let lastCampusFrame = null;
 
-function loadLighting() {
+function loadToggle(key) {
   try {
-    return localStorage.getItem(lightingKey) !== 'off';
+    return localStorage.getItem(key) !== 'off';
   } catch {
     return true;
   }
@@ -633,7 +648,7 @@ function routesForCampus(campus) {
   const paving = game.pavingForCampus(state, campus);
   const key = [!!map?.controls, landRevision(campus), pavingRevision(paving), ...buildings.map((building) =>
     [building.id, building.type, building.x, building.y, building.exterior, building.rotation, building.footprintHeight,
-      building.completeDay <= state.day].join(','))].join('|');
+      building.completeDay <= state.day, building.level].join(','))].join('|');
   const cached = walkCache.get(campus);
   if (cached?.key === key) return cached;
   const shuttleLegs = new Map(buildings.filter((building) => game.shuttleStopStatus(state, building) === 'ready')
@@ -739,7 +754,7 @@ function drawMap() {
   $('#view-season').textContent = map.controls ? canvas.dataset.season + ' · ' + (matchMedia('(pointer: coarse)').matches ? '두 손가락 회전·확대' : expansion ? '빈 곳 드래그 이동 · 우클릭 회전' : '좌클릭 드래그 이동 · 우클릭 회전') : '기본 지도';
   drawParcelMarkers(parcels);
   const markers = $('#markers');
-  if (placement || expansion || pavingEdit) {
+  if (!markersEnabled || placement || expansion || pavingEdit) {
     if (markers.childElementCount) updateMarkup(markers, '');
     markers.dataset.signature = '';
     return;
