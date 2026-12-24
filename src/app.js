@@ -118,6 +118,9 @@ const calendar = (day) => {
 const html = (value) => String(value).replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
+const slotIds = [1, 2, 3];
+const slotKey = id => id === 1 ? saveKey : saveKey + '-' + id;
+let activeSlot, pendingSlot, slotChoices;
 let state = load();
 let difficulty = 'hard';
 const perStudent = value => decimal.format(value) + '만 원';
@@ -174,10 +177,21 @@ function loadToggle(key) {
   }
 }
 
+function readSlot(id) {
+  const raw = localStorage.getItem(slotKey(id));
+  return { id, raw, game: raw === null ? null : game.readSave(raw) };
+}
+
 function load() {
+  pendingSlot = null;
   try {
-    return game.readSave(localStorage.getItem(saveKey) ?? '');
+    const last = Number(localStorage.getItem(saveKey + '-last'));
+    const slots = slotIds.map(readSlot);
+    activeSlot = slots.find(s => s.id === last && s.game) ?? slots.find(s => s.game) ??
+      slots.find(s => s.raw === null) ?? slots[0];
+    return activeSlot.game;
   } catch {
+    activeSlot = { id: 1, raw: null };
     return null;
   }
 }
@@ -185,22 +199,34 @@ function load() {
 function save(automatic = false) {
   if (!state || league?.active) return;
   try {
-    localStorage.setItem(saveKey, JSON.stringify(state));
+    const key = slotKey(activeSlot.id);
+    if (localStorage.getItem(key) !== activeSlot.raw) {
+      return saveFailure('다른 탭에서 저장이 변경됐습니다. 새로고침해 주세요.');
+    }
+    const raw = JSON.stringify(state);
+    localStorage.setItem(key, raw);
+    activeSlot.raw = raw;
+    localStorage.setItem(saveKey + '-last', String(activeSlot.id));
     const status = $('#save-status');
     status.hidden = false;
     status.classList.remove('failed');
-    status.textContent = '저장됨';
+    status.textContent = activeSlot.id + '번 저장됨';
     status.title = '이 브라우저에 저장 · ' + new Date().toLocaleTimeString('ko-KR');
     if (!automatic && !reducedMotion.matches) {
       status.animate([{ opacity: .4, transform: 'scale(.9)' }, { opacity: 1, transform: 'scale(1)' }], 240);
     }
   } catch {
-    const status = $('#save-status');
-    if (!status.classList.contains('failed')) toast('저장할 수 없음');
-    status.hidden = false;
-    status.classList.add('failed');
-    status.title = status.textContent = '저장 실패';
+    saveFailure('브라우저에 저장할 수 없습니다.');
   }
+}
+
+function saveFailure(message) {
+  const status = $('#save-status');
+  if (!status.classList.contains('failed')) toast(message);
+  status.hidden = false;
+  status.classList.add('failed');
+  status.title = message;
+  status.textContent = activeSlot.id + '번 저장 실패';
 }
 
 function toast(message) {
@@ -361,7 +387,7 @@ function kickoffPanel() {
     '<h2 id="college-title">개교할 단과대 <span id="choice-count"></span></h2>' +
     '<div class="college-picker" role="group" aria-labelledby="college-title">' + choiceList + '</div>' +
     '<div class="setup-actions"><span id="choice-help" role="status"></span>' +
-    (previousGame ? btn('기존 대학으로 돌아가기', 'restore-game') : '') +
+    (previousGame ? '<strong>' + pendingSlot.id + '번에 저장 예정</strong>' + btn('기존 대학으로 돌아가기', 'restore-game') : '') +
     btn('본관 위치 정하기 →', 'place-main', '', 'primary') + '</div>';
 }
 
@@ -465,7 +491,7 @@ function placementPanel() {
       '<p class="notice" aria-live="polite">' + (result ? (result.ok ? '선택한 위치 · ' + coordinates : result.message) : '지도에서 원하는 위치를 클릭하세요.') + '</p>' +
       '<div class="panel-actions">' + btn('본관 배치 확정', 'begin', '', 'primary', !result?.ok) +
       '<button type="button" class="secondary back-button" data-action="cancel-build" aria-label="단과대 선택으로 돌아가기">←</button>' +
-      (previousGame ? btn('기존 대학으로 돌아가기', 'restore-game') : '') + '</div>';
+      (previousGame ? '<strong>' + pendingSlot.id + '번에 저장 예정</strong>' + btn('기존 대학으로 돌아가기', 'restore-game') : '') + '</div>';
   }
   const sites = placement.sites;
   const quote = sites?.length ? game.assessBatchConstruction(state, placement.type, sites, activeCampus) : null;
@@ -1151,7 +1177,7 @@ function render() {
 function showDialog(titleText, contents, submit, confirm = '확인', cancel = '취소') {
   dialogSubmit = submit;
   const actions = (cancel ? '<button class="secondary" type="button" data-action="close-dialog">' + cancel + '</button>' : '') +
-    '<button class="primary" type="submit">' + confirm + '</button>';
+    (confirm ? '<button class="primary" type="submit">' + confirm + '</button>' : '');
   dialog.innerHTML = '<form class="dialog-body"><h2 id="dialog-title">' + titleText + '</h2>' + contents +
     '<p id="dialog-error" class="dialog-error" role="alert" hidden></p><div class="panel-actions">' + actions + '</div></form>';
   if (!dialog.open) dialog.showModal();
@@ -1201,17 +1227,66 @@ function shuttleRoutesDialog(preferredId = 0) {
 
 function newGameDialog() {
   if (!state) return;
-  showDialog('새 게임 시작', '<p>새 대학의 단과대 3곳을 고른 뒤 본관 위치를 확정하면 기존 저장이 교체됩니다.</p>',
-    () => {
-      setSpeed(0);
+  try {
+    slotChoices = slotIds.map(readSlot);
+  } catch {
+    return toast('브라우저 저장 공간을 열 수 없습니다.');
+  }
+  const rows = slotChoices.map(({ id, game: saved, raw }) => {
+    const current = activeSlot.id === id;
+    const year = saved?.campaignYear ? '운영 ' + saved.campaignYear + '년차' : '개교 준비';
+    const summary = saved ? '<p>' + year + ' ' + calendar(saved.day) + ' · ' +
+      (DIFFICULTIES[saved.difficulty]?.name ?? '난이도 미정') + ' · ' + cashText(saved.cash) +
+      '</p><p>' + saved.colleges.slice(0, 3).map(c => COLLEGES[c.id].name).join(' · ') +
+      (saved.colleges.length > 3 ? ' 외 ' + (saved.colleges.length - 3) + '곳' : '') + '</p>' :
+      (raw === null ? ' · 비어 있음' : ' · 읽을 수 없는 저장');
+    return '<section class="save-slot"><strong>' + id + '번' + (current ? ' · 플레이 중' : '') + '</strong>' +
+      summary + '<div class="panel-actions">' +
+      (saved && !current ? btn('이어하기', 'load-slot', id, 'primary') : '') +
+      btn(raw === null ? '새 게임 시작' : '새 게임으로 교체', 'start-slot', id, raw === null ? 'primary' : 'secondary') +
+      '</div></section>';
+  });
+  showDialog('저장 게임', '<p>이 브라우저에 최대 3개까지 저장됩니다. 플레이 중인 칸에 자동 저장합니다.</p>' +
+    rows.join(''), null, '', '닫기');
+}
+
+function chooseSlot(id, resume) {
+  const slot = slotChoices?.find(s => s.id === Number(id));
+  if (!slot || (resume && !slot.game)) return;
+  const select = () => {
+    setSpeed(0);
+    hideNewsAlert();
+    currentTab = 'campus';
+    showWorldRankings = false;
+    elapsed = 0;
+    choosing.clear();
+    resetCampusView(1);
+    walkCache.clear();
+    if (resume) {
+      activeSlot = slot;
+      state = slot.game;
+      lastNews = state.news[0];
+    } else {
+      pendingSlot = slot;
       previousGame = state;
       state = null;
       music.pause();
-      currentTab = 'campus';
-      choosing.clear();
-      resetCampusView(1);
-      return { ok: true };
-    }, '중도 포기하고 새로 시작');
+    }
+    slotChoices = null;
+    return { ok: true };
+  };
+  if (!resume && slot.raw !== null) {
+    return showDialog(slot.id + '번 게임 교체', '<p>새 본관 위치를 확정하면 ' + slot.id +
+      '번에 저장된 대학이 사라집니다. 다른 칸은 그대로 유지됩니다.</p>', select, '새 대학 설정');
+  }
+  select();
+  dialog.close();
+  render();
+  if (state?.migration) migrationDialog();
+  else if (state) {
+    save();
+    if (state.reviewPending) reviewDialog();
+  }
 }
 
 function input(label, id, value, max, min = 0) {
@@ -1511,7 +1586,7 @@ function resetCampusView(campus) {
 }
 
 function handleAction(action, id) {
-  if (league?.active && action === 'new-game') return;
+  if (league?.active && ['new-game', 'load-slot', 'start-slot'].includes(action)) return;
   if (visitor && action !== 'switch-campus') return;
   if (league?.placing && action === 'cancel-build') return league.back();
   switch (action) {
@@ -1534,6 +1609,16 @@ function handleAction(action, id) {
     case 'begin':
       if (state || choosing.size !== 3 || !placement?.point || !assessSite(placement.point).ok) return;
       if (league?.placing) return league.back({ ...placement.point, rotation: placement.rotation });
+      if (pendingSlot) {
+        try {
+          if (localStorage.getItem(slotKey(pendingSlot.id)) !== pendingSlot.raw)
+            return toast('저장 내용이 바뀌었습니다. 기존 대학으로 돌아가 저장 칸을 다시 선택해 주세요.');
+        } catch {
+          return toast('브라우저 저장 공간을 열 수 없습니다.');
+        }
+        activeSlot = pendingSlot;
+      }
+      pendingSlot = null;
       state = game.createGame([...choosing], undefined, { ...placement.point, rotation: placement.rotation }, difficulty);
       sound.play('admission');
       elapsed = 0;
@@ -1545,9 +1630,12 @@ function handleAction(action, id) {
       break;
     case 'inbox': openInbox(); return;
     case 'new-game': newGameDialog(); return;
+    case 'load-slot': return chooseSlot(id, true);
+    case 'start-slot': return chooseSlot(id, false);
     case 'restore-game':
       if (!previousGame) return;
       state = previousGame;
+      pendingSlot = null;
       lastNews = state.news[0];
       elapsed = 0;
       resetCampusView(1);
@@ -1773,6 +1861,7 @@ lightingButton.addEventListener('click', () => {
 });
 dialog.addEventListener('submit', (event) => {
   event.preventDefault();
+  if (!dialogSubmit) return;
   const result = dialogSubmit(new FormData(event.target));
   if (!result.ok) {
     const error = $('#dialog-error');

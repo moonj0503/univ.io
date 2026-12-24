@@ -275,6 +275,10 @@ dialog {
 }
 dialog::backdrop { background: #30241d80; }
 .dialog-body { padding: 23px; }
+.save-slot { padding: 12px 0; border-bottom: 1px solid var(--edge); }
+.save-slot strong { color: var(--brick-deep); }
+.save-slot p { margin: 3px 0; }
+.save-slot .panel-actions { margin-top: 7px; }
 .dialog-body h2 { margin-bottom: 13px; font-size: 1.35rem; }
 .dialog-body p { color: var(--muted); line-height: 1.56; font-size: .83rem; }
 .dialog-body label { display: grid; gap: 6px; margin-top: 10px; font-size: .78rem; font-weight: 720; }
